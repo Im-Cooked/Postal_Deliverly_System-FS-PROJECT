@@ -1,0 +1,65 @@
+<%- include("partials/layout-top", { title: "Deliveries" }) %>
+
+<% const list = Array.isArray(deliveries) ? deliveries : []; %>
+<section class="card page-head">
+  <h2>Deliveries</h2>
+  <p>Total deliveries: <strong><%= list.length %></strong></p>
+  <% if (message) { %>
+    <p class="muted"><%= message %></p>
+  <% } %>
+  <% if (isAdmin) { %>
+    <div class="actions">
+      <a class="btn" href="<%= rolePath('/create-delivery') %>">Create Delivery</a>
+    </div>
+  <% } %>
+</section>
+
+<section class="card">
+  <% if (!list.length) { %>
+    <div class="empty">No deliveries found.</div>
+  <% } else { %>
+    <table>
+      <thead>
+        <tr>
+          <th>Delivery ID</th>
+          <th>Package ID</th>
+          <th>Delivery Date</th>
+          <th>Amount (THB)</th>
+          <th>Due Date</th>
+          <th>Status</th>
+          <th>Created</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% list.forEach((b) => { %>
+          <% const isPaid = String(b.status || "").toLowerCase() === "paid"; %>
+          <tr>
+            <td><%= b.delivery_id || "-" %></td>
+            <td><%= b.package_id || "-" %></td>
+            <td><%= b.delivery_date || "-" %></td>
+            <td><%= formatTHB(b.amount) %></td>
+            <td><%= b.due_date || "-" %></td>
+            <% const statusLabel = b.status || "-"; %>
+            <% const statusLower = statusLabel.toString().toLowerCase(); %>
+            <% const statusClass = statusLower === "paid" ? "badge-paid" : statusLower === "overdue" ? "badge-overdue" : statusLower === "unpaid" ? "badge-unpaid" : "badge-pending"; %>
+            <td><span class="badge <%= statusClass %>"><%= statusLabel %></span></td>
+            <td><%= b.created_at || "-" %></td>
+            <td>
+              <div class="actions">
+                <a class="btn secondary" href="<%= rolePath('/invoice/' + encodeURIComponent(String(b.delivery_id || ''))) %>">Invoice</a>
+                <% if (isPaid) { %>
+                  <span class="muted">Paid</span>
+                <% } else { %>
+                  <a class="btn" href="<%= rolePath('/pay-delivery/' + b.delivery_id) %>">Pay Delivery</a>
+                <% } %>
+              </div>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  <% } %>
+</section>
+
+<%- include("partials/layout-bottom") %>

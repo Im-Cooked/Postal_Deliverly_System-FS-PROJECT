@@ -1,0 +1,60 @@
+<%- include("partials/layout-top", { title: "Create Delivery" }) %>
+
+<% const packageList = Array.isArray(packages) ? packages : []; %>
+
+<section class="card page-head">
+  <h2>Create Delivery</h2>
+  <p>Create a delivery for a specific package.</p>
+</section>
+
+<section class="card">
+  <% if (!packageList.length) { %>
+    <div class="empty">
+      No packages available. Create a package first.
+    </div>
+  <% } else { %>
+    <form class="form-grid" method="post" action="<%= rolePath('/create-delivery') %>">
+      <div class="field">
+        <label for="package_id">Package</label>
+        <select id="package_id" name="package_id" required>
+          <% packageList.forEach((m) => { %>
+            <option value="<%= m.package_id %>">
+              Package <%= m.package_id %> - <%= m.tracking_number || m.package_reading || "N/A" %>
+            </option>
+          <% }) %>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="delivery_date">Delivery Date</label>
+        <input id="delivery_date" name="delivery_date" type="date" required>
+      </div>
+
+      <div class="field">
+        <label for="amount">Amount (THB)</label>
+        <input id="amount" name="amount" type="number" step="0.01" min="0" required placeholder="0.00">
+      </div>
+
+      <div class="field">
+        <label for="due_date">Due Date</label>
+        <input id="due_date" name="due_date" type="date" required>
+      </div>
+
+      <div class="field">
+        <label for="status">Status</label>
+        <select id="status" name="status" required>
+          <option value="unpaid">Unpaid</option>
+          <option value="paid">Paid</option>
+          <option value="overdue">Overdue</option>
+        </select>
+      </div>
+
+      <div class="actions">
+        <button class="btn" type="submit">Create Delivery</button>
+        <a class="btn secondary" href="<%= rolePath('/deliveries') %>">Back</a>
+      </div>
+    </form>
+  <% } %>
+</section>
+
+<%- include("partials/layout-bottom") %>
