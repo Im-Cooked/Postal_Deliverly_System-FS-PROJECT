@@ -30,7 +30,7 @@
             <td><%= m.tracking_number || m.package_reading || "-" %></td>
             <td><%= m.user_id || "-" %></td>
             <td><%= m.service_name || m.service_id || "-" %></td>
-            <td><%= m.created_at || "-" %></td>
+            <td><%= formatDateTimeTH(m.created_at) %></td>
           </tr>
         <% }) %>
       </tbody>

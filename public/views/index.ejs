@@ -1,4 +1,4 @@
-<%- include("partials/layout-top", { title: "Home Dashboard" }) %>
+<%- include("partials/layout-top", { title: "Home Dashboard", bodyClass: "overview-page" }) %>
 
 <%
   const dashboard = home || {};
@@ -10,7 +10,7 @@
   const pageError = dashboard.error || null;
 %>
 
-<section class="card page-head">
+<section class="card page-head overview-welcome">
   <h2>Home Dashboard</h2>
   <p>
     <% if (mode === "admin") { %>
@@ -19,7 +19,7 @@
       Personal command center for your shipments and payments.
     <% } %>
   </p>
-  <div class="actions">
+  <div class="actions overview-actions">
     <% if (mode === "admin") { %>
       <a class="btn" href="<%= rolePath('/admin-dashboard') %>">Open Admin Console</a>
       <a class="btn secondary" href="<%= rolePath('/users') %>">Users</a>
@@ -40,7 +40,7 @@
 <% } %>
 
 <% if (mode === "admin") { %>
-  <section class="stat-grid">
+  <section class="stat-grid overview-stat-grid">
     <article class="stat-card">
       <h3>Total Users</h3>
       <p class="stat-value"><%= data.usersCount || 0 %></p>
@@ -69,71 +69,75 @@
   </section>
 
   <section class="split">
-    <article class="card">
+    <article class="card overview-table-card">
       <h3>Urgent Queue</h3>
       <% if (!urgentDeliveries.length) { %>
         <div class="empty">No urgent deliveries in queue.</div>
       <% } else { %>
-        <table>
-          <thead>
-            <tr>
-              <th>Delivery ID</th>
-              <th>Package</th>
-              <th>Due Date</th>
-              <th>Amount (THB)</th>
-              <th>Status</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            <% urgentDeliveries.forEach((delivery) => { %>
+        <div class="table-scroll">
+          <table>
+            <thead>
               <tr>
-                <td><%= delivery.delivery_id || "-" %></td>
-                <td><%= delivery.package_id || "-" %></td>
-                <td><%= delivery.due_date || "-" %></td>
-                <td><%= formatTHB(delivery.amount) %></td>
-                <% const statusLabel = delivery.status || "-"; %>
-                <% const statusLower = statusLabel.toString().toLowerCase(); %>
-                <% const statusClass = statusLower === "paid" ? "badge-paid" : statusLower === "overdue" ? "badge-overdue" : statusLower === "unpaid" ? "badge-unpaid" : "badge-pending"; %>
-                <td><span class="badge <%= statusClass %>"><%= statusLabel %></span></td>
-                <td><a class="btn secondary" href="<%= rolePath('/pay-delivery/' + delivery.delivery_id) %>">Open</a></td>
+                <th>Delivery ID</th>
+                <th>Package</th>
+                <th>Due Date</th>
+                <th>Amount (THB)</th>
+                <th>Status</th>
+                <th>Action</th>
               </tr>
-            <% }) %>
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              <% urgentDeliveries.forEach((delivery) => { %>
+                <tr>
+                  <td><%= delivery.delivery_id || "-" %></td>
+                  <td><%= delivery.package_id || "-" %></td>
+                  <td><%= formatDateTH(delivery.due_date) %></td>
+                  <td><%= formatTHB(delivery.amount) %></td>
+                  <% const statusLabel = delivery.status || "-"; %>
+                  <% const statusLower = statusLabel.toString().toLowerCase(); %>
+                  <% const statusClass = statusLower === "paid" ? "badge-paid" : statusLower === "overdue" ? "badge-overdue" : statusLower === "unpaid" ? "badge-unpaid" : "badge-pending"; %>
+                  <td><span class="badge <%= statusClass %>"><%= statusLabel %></span></td>
+                  <td><a class="btn secondary" href="<%= rolePath('/payments/' + delivery.delivery_id) %>">Open</a></td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
       <% } %>
     </article>
 
-    <article class="card">
+    <article class="card overview-table-card">
       <h3>Recent Payments</h3>
       <% if (!recentPayments.length) { %>
         <div class="empty">No recent payments found.</div>
       <% } else { %>
-        <table>
-          <thead>
-            <tr>
-              <th>Payment ID</th>
-              <th>Delivery</th>
-              <th>Method</th>
-              <th>Date</th>
-            </tr>
-          </thead>
-          <tbody>
-            <% recentPayments.forEach((p) => { %>
+        <div class="table-scroll">
+          <table>
+            <thead>
               <tr>
-                <td><%= p.payment_id || "-" %></td>
-                <td><%= p.delivery_id || "-" %></td>
-                <td><%= p.payment_method || "-" %></td>
-                <td><%= p.payment_date || "-" %></td>
+                <th>Payment ID</th>
+                <th>Delivery</th>
+                <th>Method</th>
+                <th>Date</th>
               </tr>
-            <% }) %>
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              <% recentPayments.forEach((p) => { %>
+                <tr>
+                  <td><%= p.payment_id || "-" %></td>
+                  <td><%= p.delivery_id || "-" %></td>
+                  <td><%= p.payment_method || "-" %></td>
+                  <td><%= formatDateTimeTH(p.payment_date) %></td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
       <% } %>
     </article>
   </section>
 <% } else { %>
-  <section class="stat-grid">
+  <section class="stat-grid overview-stat-grid">
     <article class="stat-card">
       <h3>My Packages</h3>
       <p class="stat-value"><%= data.packagesCount || 0 %></p>
@@ -161,75 +165,85 @@
     </article>
   </section>
 
-  <section class="card">
+  <section class="card overview-table-card">
     <h3>Deliveries Requiring Action</h3>
     <% if (!recentDeliveries.length) { %>
       <div class="empty">No upcoming deliveries found.</div>
     <% } else { %>
-      <table>
-        <thead>
-          <tr>
-            <th>Delivery ID</th>
-            <th>Package</th>
-            <th>Due Date</th>
-            <th>Amount (THB)</th>
-            <th>Status</th>
-            <th>Action</th>
-          </tr>
-        </thead>
-        <tbody>
-          <% recentDeliveries.forEach((delivery) => { %>
-            <% const isPaid = String(delivery.status || "").toLowerCase() === "paid"; %>
+      <div class="table-scroll">
+        <table>
+          <thead>
             <tr>
-              <td><%= delivery.delivery_id || "-" %></td>
-              <td><%= delivery.package_id || "-" %></td>
-              <td><%= delivery.due_date || "-" %></td>
-              <td><%= formatTHB(delivery.amount) %></td>
-              <% const statusLabel2 = delivery.status || "-"; %>
-              <% const statusLower2 = statusLabel2.toString().toLowerCase(); %>
-              <% const statusClass2 = statusLower2 === "paid" ? "badge-paid" : statusLower2 === "overdue" ? "badge-overdue" : statusLower2 === "unpaid" ? "badge-unpaid" : "badge-pending"; %>
-              <td><span class="badge <%= statusClass2 %>"><%= statusLabel2 %></span></td>
-              <td>
-                <% if (isPaid) { %>
-                  <span class="muted">Paid</span>
-                <% } else { %>
-                  <a class="btn" href="<%= rolePath('/pay-delivery/' + delivery.delivery_id) %>">Pay Delivery</a>
-                <% } %>
-              </td>
+              <th>Delivery ID</th>
+              <th>Package</th>
+              <th>Due Date</th>
+              <th>Amount (THB)</th>
+              <th>Status</th>
+              <th>Action</th>
             </tr>
-          <% }) %>
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            <% recentDeliveries.forEach((delivery) => { %>
+              <% const paymentStatusKey = String(delivery.payment_status || "").toLowerCase().trim() || (String(delivery.status || "").toLowerCase() === "paid" ? "paid" : "unpaid"); %>
+              <% const isPaid = paymentStatusKey === "paid"; %>
+              <% const methodKey = normalizePaymentMethod(delivery.payment_method) || "online_bank"; %>
+              <% const orderStatusKey = normalizeOrderStatus(delivery.order_status) || "processing"; %>
+              <% const isCodPending = methodKey === "cod" && orderStatusKey !== "delivered"; %>
+              <tr>
+                <td><%= delivery.delivery_id || "-" %></td>
+                <td><%= delivery.package_id || "-" %></td>
+                <td><%= formatDateTH(delivery.due_date) %></td>
+                <td><%= formatTHB(delivery.amount) %></td>
+                <% const statusLabel2 = delivery.payment_status_label || formatPaymentStatus(paymentStatusKey); %>
+                <% const statusLower2 = paymentStatusKey; %>
+                <% const statusClass2 = statusLower2 === "paid" ? "badge-paid" : statusLower2 === "overdue" ? "badge-overdue" : statusLower2 === "unpaid" ? "badge-unpaid" : statusLower2 === "cancelled" ? "badge-overdue" : "badge-pending"; %>
+                <td><span class="badge <%= statusClass2 %>"><%= statusLabel2 %></span></td>
+                <td>
+                  <% if (isPaid) { %>
+                    <span class="muted">Paid</span>
+                  <% } else if (isCodPending) { %>
+                    <span class="muted">COD Pending</span>
+                  <% } else { %>
+                    <a class="btn" href="<%= rolePath('/payments/' + delivery.delivery_id) %>">Pay Now</a>
+                  <% } %>
+                </td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
     <% } %>
   </section>
 
-  <section class="card">
+  <section class="card overview-table-card">
     <h3>Recent Payments</h3>
     <% if (!recentPayments.length) { %>
       <div class="empty">No recent payments found.</div>
     <% } else { %>
-      <table>
-        <thead>
-          <tr>
-            <th>Payment ID</th>
-            <th>Delivery</th>
-            <th>Method</th>
-            <th>Date</th>
-            <th>Reference</th>
-          </tr>
-        </thead>
-        <tbody>
-          <% recentPayments.forEach((p) => { %>
+      <div class="table-scroll">
+        <table>
+          <thead>
             <tr>
-              <td><%= p.payment_id || "-" %></td>
-              <td><%= p.delivery_id || "-" %></td>
-              <td><%= p.payment_method || "-" %></td>
-              <td><%= p.payment_date || "-" %></td>
-              <td><%= p.transaction_ref || "-" %></td>
+              <th>Payment ID</th>
+              <th>Delivery</th>
+              <th>Method</th>
+              <th>Date</th>
+              <th>Reference</th>
             </tr>
-          <% }) %>
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            <% recentPayments.forEach((p) => { %>
+              <tr>
+                <td><%= p.payment_id || "-" %></td>
+                <td><%= p.delivery_id || "-" %></td>
+                <td><%= p.payment_method || "-" %></td>
+                <td><%= formatDateTimeTH(p.payment_date) %></td>
+                <td><%= p.transaction_ref || "-" %></td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
     <% } %>
   </section>
 <% } %>

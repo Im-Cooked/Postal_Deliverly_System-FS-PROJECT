@@ -1,4 +1,4 @@
-<%- include("partials/layout-top", { title: "User Detail" }) %>
+<%- include("partials/layout-top", { title: "User Detail", bodyClass: printMode ? "print-mode" : "" }) %>
 
 <%
   const profile = user || {};
@@ -108,12 +108,147 @@
     ? (monthReports[monthReports.length - 1].monthLabel || monthReports[monthReports.length - 1].monthKey || "-")
     : "-";
   const reportPeriodLabel = monthReports.length > 1 ? `${oldestMonth} -> ${newestMonth}` : newestMonth;
+
+  const paymentsByDeliveryId = userPayments.reduce((map, payment) => {
+    const deliveryId = String(payment && payment.delivery_id ? payment.delivery_id : "").trim();
+    if (!deliveryId) return map;
+    map[deliveryId] = map[deliveryId] || [];
+    map[deliveryId].push(payment);
+    return map;
+  }, {});
+
+  const normalizeDateKey = (value) => {
+    const text = String(value || "").trim();
+    if (!text) return null;
+    const match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (match) return `${match[1]}-${match[2]}-${match[3]}`;
+
+    const parsed = new Date(text);
+    if (Number.isNaN(parsed.getTime())) return null;
+    const year = parsed.getUTCFullYear();
+    const month = String(parsed.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(parsed.getUTCDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  };
+
+  const addAggregateRow = (map, key, row) => {
+    if (!key) return;
+    if (!map[key]) {
+      map[key] = {
+        key,
+        deliveriesCount: 0,
+        paidDeliveriesCount: 0,
+        unpaidDeliveriesCount: 0,
+        overdueDeliveriesCount: 0,
+        paymentsCount: 0,
+        totalAmount: 0,
+        paidAmount: 0,
+        outstandingAmount: 0
+      };
+    }
+
+    const summary = map[key];
+    summary.deliveriesCount += 1;
+    summary.paymentsCount += row.paymentsCount;
+    summary.totalAmount += row.totalAmount;
+    summary.paidAmount += row.paidAmount;
+    summary.outstandingAmount += row.outstandingAmount;
+    summary.paidDeliveriesCount += row.paidDeliveriesCount;
+    summary.unpaidDeliveriesCount += row.unpaidDeliveriesCount;
+    summary.overdueDeliveriesCount += row.overdueDeliveriesCount;
+  };
+
+  const dailySummaryByKey = {};
+  const weeklySummaryByKey = {};
+
+  const weekRangeForDateKey = (dateKey) => {
+    if (!dateKey) return null;
+    const parts = dateKey.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!parts) return null;
+    const year = Number(parts[1]);
+    const month = Number(parts[2]);
+    const day = Number(parts[3]);
+    if (!Number.isFinite(year) || !Number.isFinite(month) || !Number.isFinite(day)) return null;
+
+    const utc = new Date(Date.UTC(year, month - 1, day));
+    const weekday = utc.getUTCDay();
+    const deltaToMonday = (weekday + 6) % 7;
+    const weekStart = new Date(utc);
+    weekStart.setUTCDate(weekStart.getUTCDate() - deltaToMonday);
+    const weekEnd = new Date(weekStart);
+    weekEnd.setUTCDate(weekEnd.getUTCDate() + 6);
+
+    const toKey = (d) => {
+      const y = d.getUTCFullYear();
+      const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+      const dd = String(d.getUTCDate()).padStart(2, "0");
+      return `${y}-${m}-${dd}`;
+    };
+
+    return {
+      weekStartKey: toKey(weekStart),
+      weekEndKey: toKey(weekEnd)
+    };
+  };
+
+  allUserDeliveries.forEach((delivery) => {
+    const dateKey = normalizeDateKey(delivery && delivery.delivery_date);
+    if (!dateKey) return;
+    const status = String(delivery && delivery.status ? delivery.status : "").toLowerCase().trim();
+    const deliveryId = String(delivery && (delivery.delivery_id || delivery.id) ? (delivery.delivery_id || delivery.id) : "").trim();
+    const linkedPayments = deliveryId ? (paymentsByDeliveryId[deliveryId] || []) : [];
+    const amount = toNumber(delivery && delivery.amount);
+
+    const aggregateRow = {
+      paymentsCount: linkedPayments.length,
+      totalAmount: amount,
+      paidAmount: status === "paid" ? amount : 0,
+      outstandingAmount: status === "paid" ? 0 : amount,
+      paidDeliveriesCount: status === "paid" ? 1 : 0,
+      unpaidDeliveriesCount: status && status !== "paid" && status !== "overdue" ? 1 : 0,
+      overdueDeliveriesCount: status === "overdue" ? 1 : 0
+    };
+
+    addAggregateRow(dailySummaryByKey, dateKey, aggregateRow);
+    const weekRange = weekRangeForDateKey(dateKey);
+    if (weekRange) {
+      addAggregateRow(weeklySummaryByKey, weekRange.weekStartKey, aggregateRow);
+      weeklySummaryByKey[weekRange.weekStartKey].weekStartKey = weekRange.weekStartKey;
+      weeklySummaryByKey[weekRange.weekStartKey].weekEndKey = weekRange.weekEndKey;
+    }
+  });
+
+  const finalizeAggregates = (rows) => rows.map((summary) => {
+    const deliveriesCount = summary.deliveriesCount || 0;
+    const totalAmount = summary.totalAmount || 0;
+    const paidAmount = summary.paidAmount || 0;
+    return {
+      ...summary,
+      avgDeliveryAmount: deliveriesCount ? (totalAmount / deliveriesCount) : 0,
+      paidRate: deliveriesCount ? ((summary.paidDeliveriesCount / deliveriesCount) * 100) : 0,
+      collectionRate: totalAmount ? ((paidAmount / totalAmount) * 100) : 0
+    };
+  });
+
+  const dailyReports = finalizeAggregates(Object.values(dailySummaryByKey))
+    .sort((left, right) => String(right.key).localeCompare(String(left.key)));
+
+  const today = new Date();
+  const pad2 = (value) => String(value).padStart(2, "0");
+  const todayKey = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}`;
+  const dailyReportsToday = dailyReports.filter((report) => String(report.key) === todayKey);
+
+  const weeklyReports = finalizeAggregates(Object.values(weeklySummaryByKey))
+    .sort((left, right) => String(right.weekStartKey || right.key).localeCompare(String(left.weekStartKey || left.key)));
 %>
 
 <section class="card page-head">
   <h2>User Detail</h2>
   <p>User ID: <strong><%= uid || "-" %></strong></p>
   <div class="actions">
+    <% if (uid && isAdmin) { %>
+      <a class="btn" href="<%= rolePath('/user/' + encodeURIComponent(String(uid))) %>?print=1" target="_blank" rel="noopener">Print / Save PDF</a>
+    <% } %>
     <% if (isAdmin) { %>
       <a class="btn secondary" href="<%= rolePath('/users') %>">Back to Users</a>
     <% } else { %>
@@ -132,7 +267,7 @@
     <p><strong>Email:</strong> <%= profile.email || "-" %></p>
     <p><strong>Phone:</strong> <%= profile.phone || "-" %></p>
     <p><strong>Role:</strong> <%= profile.role || "user" %></p>
-    <p><strong>Created:</strong> <%= profile.created_at || "-" %></p>
+    <p><strong>Created:</strong> <%= formatDateTimeTH(profile.created_at) %></p>
   </article>
 
   <article class="card">
@@ -156,7 +291,7 @@
               <td><%= p.payment_id || "-" %></td>
               <td><%= p.delivery_id || "-" %></td>
               <td><%= p.payment_method || "-" %></td>
-              <td><%= p.payment_date || "-" %></td>
+              <td><%= formatDateTimeTH(p.payment_date) %></td>
               <td><%= p.transaction_ref || "-" %></td>
             </tr>
           <% }) %>
@@ -168,92 +303,9 @@
 
 <section class="card monthly-report-section">
   <h3>Monthly Delivery Report</h3>
-  <p><strong>User:</strong> <%= profile.name || "-" %> (ID: <%= uid || "-" %>)</p>
-  <p><strong>Generated:</strong> <%= reportGeneratedAt %></p>
-  <div class="report-meta-grid">
-    <div class="report-meta-item">
-      <span class="report-meta-label">Username</span>
-      <strong class="report-meta-value"><%= profile.username || "-" %></strong>
-    </div>
-    <div class="report-meta-item">
-      <span class="report-meta-label">Email</span>
-      <strong class="report-meta-value"><%= profile.email || "-" %></strong>
-    </div>
-    <div class="report-meta-item">
-      <span class="report-meta-label">Phone</span>
-      <strong class="report-meta-value"><%= profile.phone || "-" %></strong>
-    </div>
-    <div class="report-meta-item">
-      <span class="report-meta-label">Packages / Delivery Services</span>
-      <strong class="report-meta-value"><%= userPackages.length %> / <%= serviceNames.length %></strong>
-      <span class="report-meta-hint"><%= serviceSummary %></span>
-    </div>
-    <div class="report-meta-item">
-      <span class="report-meta-label">Report Months</span>
-      <strong class="report-meta-value"><%= monthReports.length %></strong>
-    </div>
-    <div class="report-meta-item">
-      <span class="report-meta-label">Delivery Period</span>
-      <strong class="report-meta-value"><%= reportPeriodLabel %></strong>
-    </div>
-    <div class="report-meta-item">
-      <span class="report-meta-label">Due Date Window</span>
-      <strong class="report-meta-value"><%= formatDueWindow(dueDateWindow.start, dueDateWindow.end) %></strong>
-    </div>
-    <div class="report-meta-item">
-      <span class="report-meta-label">Latest Payment</span>
-      <strong class="report-meta-value"><%= latestPayment ? `${latestPayment.text} (${latestPayment.method})` : "-" %></strong>
-      <span class="report-meta-hint">Delivery ID: <%= latestPayment ? latestPayment.deliveryId : "-" %></span>
-    </div>
-  </div>
   <% if (!monthReports.length) { %>
     <div class="empty">No monthly delivery data is available for this user.</div>
   <% } else { %>
-    <div class="report-kpi-grid">
-      <div class="report-kpi-item">
-        <span class="report-kpi-label">Total Deliveries</span>
-        <strong class="report-kpi-value"><%= reportTotals.totalDeliveries %></strong>
-      </div>
-      <div class="report-kpi-item">
-        <span class="report-kpi-label">Paid / Open</span>
-        <strong class="report-kpi-value"><%= reportTotals.paidDeliveries %> / <%= reportTotals.unpaidDeliveries + reportTotals.overdueDeliveries %></strong>
-      </div>
-      <div class="report-kpi-item">
-        <span class="report-kpi-label">Overdue Deliveries</span>
-        <strong class="report-kpi-value"><%= reportTotals.overdueDeliveries %></strong>
-      </div>
-      <div class="report-kpi-item">
-        <span class="report-kpi-label">Payments Logged</span>
-        <strong class="report-kpi-value"><%= reportTotals.payments %></strong>
-      </div>
-      <div class="report-kpi-item">
-        <span class="report-kpi-label">Total Amount</span>
-        <strong class="report-kpi-value"><%= formatTHB(reportTotals.totalAmount) %></strong>
-      </div>
-      <div class="report-kpi-item">
-        <span class="report-kpi-label">Collected</span>
-        <strong class="report-kpi-value"><%= formatTHB(reportTotals.paidAmount) %></strong>
-      </div>
-      <div class="report-kpi-item">
-        <span class="report-kpi-label">Outstanding</span>
-        <strong class="report-kpi-value"><%= formatTHB(reportTotals.outstandingAmount) %></strong>
-      </div>
-      <div class="report-kpi-item">
-        <span class="report-kpi-label">Avg Monthly Charge</span>
-        <strong class="report-kpi-value"><%= formatTHB(averageMonthlyTotal) %></strong>
-      </div>
-      <div class="report-kpi-item">
-        <span class="report-kpi-label">Delivery Amount Range</span>
-        <strong class="report-kpi-value">
-          <%= overallDeliveryRange.min === null ? "-" : `${formatTHB(overallDeliveryRange.min)} - ${formatTHB(overallDeliveryRange.max)}` %>
-        </strong>
-      </div>
-      <div class="report-kpi-item">
-        <span class="report-kpi-label">Paid / Collected Rate</span>
-        <strong class="report-kpi-value"><%= formatPercent(overallPaidRate) %> / <%= formatPercent(overallCollectionRate) %></strong>
-        <span class="report-meta-hint"><%= paymentMethods.length ? paymentMethods.join(", ") : "No payment methods used" %></span>
-      </div>
-    </div>
     <div class="billing-report-wrap">
       <table class="billing-report-table">
         <thead>
@@ -294,6 +346,90 @@
         </tbody>
       </table>
     </div>
+
+    <h4>Weekly Report</h4>
+    <% if (!weeklyReports.length) { %>
+      <div class="empty">No weekly delivery data is available for this user.</div>
+    <% } else { %>
+      <div class="billing-report-wrap">
+        <table class="billing-report-table">
+          <thead>
+            <tr>
+              <th>Week Range</th>
+              <th class="numeric">Total Deliveries</th>
+              <th class="numeric">Paid</th>
+              <th class="numeric">Unpaid</th>
+              <th class="numeric">Overdue</th>
+              <th class="numeric">Payments</th>
+              <th class="numeric">Total Amount (THB)</th>
+              <th class="numeric">Paid Amount (THB)</th>
+              <th class="numeric">Outstanding (THB)</th>
+              <th class="numeric">Avg Delivery (THB)</th>
+              <th class="numeric">Paid / Collected</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% weeklyReports.forEach((report) => { %>
+              <tr>
+                <td><%= report.weekStartKey && report.weekEndKey ? `${formatDateTH(report.weekStartKey)} -> ${formatDateTH(report.weekEndKey)}` : (report.key || "-") %></td>
+                <td class="numeric"><%= report.deliveriesCount || 0 %></td>
+                <td class="numeric"><%= report.paidDeliveriesCount || 0 %></td>
+                <td class="numeric"><%= report.unpaidDeliveriesCount || 0 %></td>
+                <td class="numeric"><%= report.overdueDeliveriesCount || 0 %></td>
+                <td class="numeric"><%= report.paymentsCount || 0 %></td>
+                <td class="numeric"><%= formatTHB(report.totalAmount) %></td>
+                <td class="numeric"><%= formatTHB(report.paidAmount) %></td>
+                <td class="numeric"><%= formatTHB(report.outstandingAmount) %></td>
+                <td class="numeric"><%= formatTHB(report.avgDeliveryAmount) %></td>
+                <td class="numeric"><%= formatPercent(report.paidRate) %> / <%= formatPercent(report.collectionRate) %></td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+    <% } %>
+
+    <h4>Day Report</h4>
+    <% if (!dailyReportsToday.length) { %>
+      <div class="empty">No daily delivery data is available for this user.</div>
+    <% } else { %>
+      <div class="billing-report-wrap">
+        <table class="billing-report-table">
+          <thead>
+            <tr>
+              <th>Delivery Date</th>
+              <th class="numeric">Total Deliveries</th>
+              <th class="numeric">Paid</th>
+              <th class="numeric">Unpaid</th>
+              <th class="numeric">Overdue</th>
+              <th class="numeric">Payments</th>
+              <th class="numeric">Total Amount (THB)</th>
+              <th class="numeric">Paid Amount (THB)</th>
+              <th class="numeric">Outstanding (THB)</th>
+              <th class="numeric">Avg Delivery (THB)</th>
+              <th class="numeric">Paid / Collected</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% dailyReportsToday.forEach((report) => { %>
+              <tr>
+                <td><%= formatDateTH(report.key) %></td>
+                <td class="numeric"><%= report.deliveriesCount || 0 %></td>
+                <td class="numeric"><%= report.paidDeliveriesCount || 0 %></td>
+                <td class="numeric"><%= report.unpaidDeliveriesCount || 0 %></td>
+                <td class="numeric"><%= report.overdueDeliveriesCount || 0 %></td>
+                <td class="numeric"><%= report.paymentsCount || 0 %></td>
+                <td class="numeric"><%= formatTHB(report.totalAmount) %></td>
+                <td class="numeric"><%= formatTHB(report.paidAmount) %></td>
+                <td class="numeric"><%= formatTHB(report.outstandingAmount) %></td>
+                <td class="numeric"><%= formatTHB(report.avgDeliveryAmount) %></td>
+                <td class="numeric"><%= formatPercent(report.paidRate) %> / <%= formatPercent(report.collectionRate) %></td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+    <% } %>
   <% } %>
 </section>
 
@@ -325,21 +461,27 @@
             </thead>
             <tbody>
               <% packageDeliveries.forEach((b) => { %>
-                <% const paid = String(b.status || "").toLowerCase() === "paid"; %>
+                <% const paymentStatusKey = String(b.payment_status || "").toLowerCase().trim() || (String(b.status || "").toLowerCase() === "paid" ? "paid" : "unpaid"); %>
+                <% const paid = paymentStatusKey === "paid"; %>
+                <% const methodKey = normalizePaymentMethod(b.payment_method) || "online_bank"; %>
+                <% const orderStatusKey = normalizeOrderStatus(b.order_status) || "processing"; %>
+                <% const isCodPending = methodKey === "cod" && orderStatusKey !== "delivered"; %>
                 <tr>
                   <td><%= b.delivery_id || "-" %></td>
-                  <td><%= b.delivery_date || "-" %></td>
+                  <td><%= formatDateTH(b.delivery_date) %></td>
                   <td><%= formatTHB(b.amount) %></td>
-                  <td><%= b.due_date || "-" %></td>
-                  <% const statusLabel = b.status || "-"; %>
-                  <% const statusLower = statusLabel.toString().toLowerCase(); %>
-                  <% const statusClass = statusLower === "paid" ? "badge-paid" : statusLower === "overdue" ? "badge-overdue" : statusLower === "unpaid" ? "badge-unpaid" : "badge-pending"; %>
+                  <td><%= formatDateTH(b.due_date) %></td>
+                  <% const statusLabel = b.payment_status_label || formatPaymentStatus(paymentStatusKey); %>
+                  <% const statusLower = paymentStatusKey; %>
+                  <% const statusClass = statusLower === "paid" ? "badge-paid" : statusLower === "overdue" ? "badge-overdue" : statusLower === "unpaid" ? "badge-unpaid" : statusLower === "cancelled" ? "badge-overdue" : "badge-pending"; %>
                   <td><span class="badge <%= statusClass %>"><%= statusLabel %></span></td>
                   <td>
                     <% if (paid) { %>
                       <span class="muted">Paid</span>
+                    <% } else if (isCodPending) { %>
+                      <span class="muted">COD Pending</span>
                     <% } else { %>
-                      <a class="btn" href="<%= rolePath('/pay-delivery/' + b.delivery_id) %>">Pay Delivery</a>
+                      <a class="btn" href="<%= rolePath('/payments/' + b.delivery_id) %>">Pay Now</a>
                     <% } %>
                   </td>
                 </tr>
@@ -352,5 +494,15 @@
     <% }) %>
   <% } %>
 </section>
+
+<% if (printMode) { %>
+  <script>
+    window.addEventListener("load", function () {
+      setTimeout(function () {
+        try { window.print(); } catch (e) {}
+      }, 150);
+    });
+  </script>
+<% } %>
 
 <%- include("partials/layout-bottom") %>

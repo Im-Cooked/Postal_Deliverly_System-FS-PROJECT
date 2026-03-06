@@ -4,6 +4,14 @@
   const data = delivery || {};
   const paidAlready = String(data.status || "").toLowerCase() === "paid";
   const payment = existingPayment || null;
+  const selectedMethod = normalizePaymentMethod(data.payment_method) || "online_bank";
+  const orderStatus = normalizeOrderStatus(data.order_status) || "processing";
+  const paymentStatus = payment
+    ? String(payment.payment_status || "").toLowerCase().trim()
+    : (selectedMethod === "cod" && orderStatus !== "delivered" ? "pending" : "");
+  const isSettled = payment ? paymentStatus === "paid" : paidAlready;
+  const isCodPending = selectedMethod === "cod" && paymentStatus !== "paid" && orderStatus !== "delivered";
+  const lockPaymentForm = isSettled || isCodPending;
 %>
 
 <section class="card page-head">
@@ -19,9 +27,10 @@
   <article class="card">
     <h3>Delivery Details</h3>
     <p><strong>Package ID:</strong> <%= data.package_id || "-" %></p>
-    <p><strong>Delivery Date:</strong> <%= data.delivery_date || "-" %></p>
+    <p><strong>Delivery Date:</strong> <%= formatDateTH(data.delivery_date) %></p>
     <p><strong>Amount (THB):</strong> <%= formatTHB(data.amount) %></p>
-    <p><strong>Due Date:</strong> <%= data.due_date || "-" %></p>
+    <p><strong>Due Date:</strong> <%= formatDateTH(data.due_date) %></p>
+    <p><strong>Payment Method:</strong> <%= formatPaymentMethod(selectedMethod) %></p>
     <p><strong>Status:</strong> <%= data.status || "-" %></p>
   </article>
 
@@ -32,33 +41,40 @@
       <p class="muted"><%= error %></p>
     <% } %>
 
-    <% if (paidAlready || payment) { %>
+    <% if (lockPaymentForm) { %>
       <div class="empty">
-        This delivery is already paid.
+        <% if (isSettled) { %>
+          This delivery is already paid.
+        <% } else if (isCodPending) { %>
+          COD payment is pending and will auto-complete when delivery is marked delivered.
+        <% } else { %>
+          Payment was submitted and is pending admin verification.
+        <% } %>
         <% if (payment) { %>
           <br>
           Payment ID: <strong><%= payment.payment_id %></strong>
           <br>
-          Method: <strong><%= payment.payment_method || "-" %></strong>
+          Method: <strong><%= formatPaymentMethod(payment.payment_method) %></strong>
           <br>
-          Date: <strong><%= payment.payment_date || "-" %></strong>
+          Payment Status: <strong><%= formatPaymentStatus(payment.payment_status || (isSettled ? "paid" : "pending_payment")) %></strong>
+          <br>
+          Date: <strong><%= formatDateTimeTH(payment.payment_date) %></strong>
         <% } %>
       </div>
     <% } else { %>
+      <% if (payment && paymentStatus === "pending_payment") { %>
+        <p class="muted">
+          A pending payment record already exists. You can submit/update confirmation details below.
+        </p>
+      <% } %>
       <form class="form-grid" method="post" action="<%= rolePath('/pay-delivery/' + data.delivery_id) %>">
         <div class="field">
           <label for="payment_method">Payment Method</label>
           <select id="payment_method" name="payment_method" required>
-            <option value="cash">Cash</option>
-            <option value="card">Card</option>
-            <option value="bank_transfer">Bank Transfer</option>
-            <option value="mobile_wallet">Mobile Wallet</option>
+            <option value="online_bank" <%= selectedMethod === "online_bank" ? "selected" : "" %>>Online Bank</option>
+            <option value="credit_card" <%= selectedMethod === "credit_card" ? "selected" : "" %>>Credit Card</option>
+            <option value="promptpay" <%= selectedMethod === "promptpay" ? "selected" : "" %>>PromptPay</option>
           </select>
-        </div>
-
-        <div class="field">
-          <label for="transaction_ref">Transaction Reference (optional)</label>
-          <input id="transaction_ref" name="transaction_ref" type="text" maxlength="120" placeholder="TXN-12345">
         </div>
 
         <div class="actions">

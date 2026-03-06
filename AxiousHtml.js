@@ -17,9 +17,255 @@ const thbCurrencyFormatter = new Intl.NumberFormat("th-TH", {
 });
 const monthLabelFormatter = new Intl.DateTimeFormat("en-US", {
   month: "long",
-  year: "numeric"
+  year: "numeric",
+  timeZone: "Asia/Bangkok"
+});
+const thDateFormatter = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeZone: "Asia/Bangkok"
+});
+const thDateTimeFormatter = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  hour12: false,
+  timeZone: "Asia/Bangkok"
 });
 const allowedNoticeTypes = new Set(["info", "success", "warning", "error"]);
+const paymentMethodLabels = {
+  online_bank: "Online Bank",
+  credit_card: "Credit Card",
+  promptpay: "PromptPay"
+};
+const paymentStatusLabels = {
+  pending_payment: "Pending Payment",
+  pending: "Pending",
+  paid: "Paid",
+  unpaid: "Unpaid",
+  cancelled: "Cancelled",
+  refunded: "Refunded"
+};
+const orderStatusLabels = {
+  processing: "Processing",
+  in_transit: "In Transit",
+  delivered: "Delivered",
+  cancelled: "Cancelled"
+};
+const paymentMethodOrder = ["online_bank", "credit_card", "promptpay"];
+const orderStatusOrder = ["processing", "in_transit", "delivered"];
+const defaultCustomerDeliveryDueDaysInput = Number.parseInt(
+  process.env.CUSTOMER_DEFAULT_DELIVERY_DUE_DAYS || "7",
+  10
+);
+const defaultCustomerDeliveryDueDays = Number.isFinite(defaultCustomerDeliveryDueDaysInput)
+  && defaultCustomerDeliveryDueDaysInput >= 0
+  ? defaultCustomerDeliveryDueDaysInput
+  : 7;
+const shippingBaseFeeInput = Number.parseFloat(process.env.SHIPPING_BASE_FEE || "30");
+const shippingPerKgInput = Number.parseFloat(process.env.SHIPPING_PER_KG || "20");
+const expressDeliveryAdditionalChargeInput = Number.parseFloat(
+  process.env.EXPRESS_DELIVERY_ADDITIONAL_CHARGE || "40"
+);
+const shippingBaseFee = Number.isFinite(shippingBaseFeeInput) ? shippingBaseFeeInput : 30;
+const shippingPerKg = Number.isFinite(shippingPerKgInput) ? shippingPerKgInput : 20;
+const expressDeliveryAdditionalCharge = Number.isFinite(expressDeliveryAdditionalChargeInput)
+  && expressDeliveryAdditionalChargeInput > 0
+  ? Math.round(expressDeliveryAdditionalChargeInput * 100) / 100
+  : 40;
+const standardDeliveryServiceName = "standard delivery";
+const minPackageWeight = 0.1;
+const maxPackageWeight = 125;
+
+// [PAYMENT] Normalize payment method and map legacy aliases.
+function normalizePaymentMethod(rawMethod) {
+  const value = String(rawMethod || "").toLowerCase().trim();
+  if (!value) return null;
+
+  const aliases = {
+    bank_transfer: "online_bank",
+    bank: "online_bank",
+    "online bank": "online_bank",
+    online_bank: "online_bank",
+    cash: "online_bank",
+    cash_on_delivery: "online_bank",
+    cod: "online_bank",
+    card: "credit_card",
+    "credit card": "credit_card",
+    credit_card: "credit_card",
+    mobile_wallet: "promptpay",
+    prompt_pay: "promptpay",
+    promptpay: "promptpay"
+  };
+
+  const normalized = aliases[value] || value;
+  return paymentMethodLabels[normalized] ? normalized : null;
+}
+
+// [PAYMENT] Human-friendly payment method label.
+function formatPaymentMethod(rawMethod) {
+  const normalized = normalizePaymentMethod(rawMethod);
+  return normalized ? paymentMethodLabels[normalized] : (String(rawMethod || "").trim() || "-");
+}
+
+// [PAYMENT] Human-friendly payment status label.
+function formatPaymentStatus(rawStatus) {
+  const value = String(rawStatus || "").toLowerCase().trim();
+  return paymentStatusLabels[value] || (value ? value.replace(/_/g, " ") : "-");
+}
+
+// [DELIVERY] Normalize order status and map legacy aliases.
+function normalizeOrderStatus(rawStatus) {
+  const value = String(rawStatus || "").toLowerCase().trim();
+  if (!value) return null;
+
+  const aliases = {
+    pending: "processing",
+    "ready to ship": "processing",
+    ready_to_ship: "processing",
+    shipped: "in_transit",
+    "out for delivery": "in_transit",
+    out_for_delivery: "in_transit",
+    "in transit": "in_transit",
+    in_transit: "in_transit",
+    delivered: "delivered",
+    processing: "processing",
+    cancelled: "cancelled"
+  };
+
+  const normalized = aliases[value] || value;
+  return orderStatusLabels[normalized] ? normalized : null;
+}
+
+// [DELIVERY] Human-friendly order status label.
+function formatOrderStatus(rawStatus) {
+  const normalized = normalizeOrderStatus(rawStatus);
+  return normalized ? orderStatusLabels[normalized] : (String(rawStatus || "").trim() || "-");
+}
+
+// [FORM] Keep only digits from an input.
+function digitsOnly(rawValue) {
+  return String(rawValue || "").replace(/\D+/g, "");
+}
+
+// [PACKAGE] Normalize package weight.
+function normalizeWeight(rawWeight) {
+  const value = Number.parseFloat(rawWeight);
+  if (!Number.isFinite(value)) return null;
+  return Math.round(value * 100) / 100;
+}
+
+// [DELIVERY] Calculate shipping amount from package weight.
+function calculateShippingAmountByWeight(weight) {
+  const normalizedWeight = normalizeWeight(weight);
+  if (!Number.isFinite(normalizedWeight) || normalizedWeight <= 0) return null;
+  return Math.round((shippingBaseFee + (shippingPerKg * normalizedWeight)) * 100) / 100;
+}
+
+// [PACKAGE] Pick default delivery service id from a service list.
+function getDefaultServiceId(services) {
+  const list = Array.isArray(services) ? services : [];
+  const standardService = list.find((service) => {
+    return String(service && service.service_name ? service.service_name : "")
+      .toLowerCase()
+      .trim() === standardDeliveryServiceName;
+  });
+  const standardId = Number.parseInt(standardService && standardService.service_id, 10);
+  if (Number.isFinite(standardId) && standardId > 0) {
+    return standardId;
+  }
+
+  const ids = list
+    .map((service) => Number.parseInt(service && service.service_id, 10))
+    .filter((id) => Number.isFinite(id) && id > 0);
+  if (!ids.length) return null;
+  return Math.min(...ids);
+}
+
+// [DATE] Format Date object as YYYY-MM-DD.
+function toIsoDateOnly(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+// [DELIVERY] Build default delivery payload for customer self-service flow.
+function buildCustomerAutoDeliveryPayload(packageId, packageWeight) {
+  const today = new Date();
+  const due = new Date(today);
+  due.setDate(due.getDate() + defaultCustomerDeliveryDueDays);
+  const shippingAmount = calculateShippingAmountByWeight(packageWeight);
+
+  return {
+    package_id: Number(packageId),
+    delivery_date: toIsoDateOnly(today),
+    due_date: toIsoDateOnly(due),
+    amount: Number.isFinite(shippingAmount) ? shippingAmount : undefined,
+    payment_method: "online_bank",
+    order_status: "processing"
+  };
+}
+
+// [DELIVERY] Normalize delivery rows and attach package/payment derived fields.
+function enrichDeliveriesWithPaymentState(deliveries, packages, payments) {
+  const deliveryList = Array.isArray(deliveries) ? deliveries : [];
+  const packageList = Array.isArray(packages) ? packages : [];
+  const paymentList = Array.isArray(payments) ? payments : [];
+
+  const packageById = new Map(
+    packageList.map((pack) => [String(pack.package_id), pack])
+  );
+  const paymentByDeliveryId = new Map(
+    paymentList.map((payment) => [String(payment.delivery_id), payment])
+  );
+
+  return deliveryList.map((delivery) => {
+    const pack = packageById.get(String(delivery.package_id)) || null;
+    const payment = paymentByDeliveryId.get(String(delivery.delivery_id)) || null;
+    const method = normalizePaymentMethod(
+      (payment && payment.payment_method) || delivery.payment_method
+    ) || "online_bank";
+    const packageStatus = String(pack && pack.package_status ? pack.package_status : "active")
+      .toLowerCase()
+      .trim() || "active";
+    const orderStatus = packageStatus === "cancelled"
+      ? "cancelled"
+      : (normalizeOrderStatus(delivery.order_status) || "processing");
+    const deliveryStatus = String(delivery.status || "").toLowerCase().trim();
+    const rawPaymentStatus = String(payment && payment.payment_status ? payment.payment_status : "")
+      .toLowerCase()
+      .trim();
+    let effectivePaymentStatus = rawPaymentStatus;
+
+    if (!effectivePaymentStatus) {
+      if (method === "cod" && orderStatus !== "delivered") {
+        effectivePaymentStatus = "pending";
+      } else {
+        effectivePaymentStatus = deliveryStatus === "paid" ? "paid" : "unpaid";
+      }
+    }
+    if (method === "cod" && orderStatus !== "delivered" && effectivePaymentStatus !== "paid") {
+      effectivePaymentStatus = "pending";
+    }
+    if (packageStatus === "cancelled") {
+      effectivePaymentStatus = "cancelled";
+    }
+    if (effectivePaymentStatus === "pending_payment") {
+      effectivePaymentStatus = "unpaid";
+    }
+
+    return {
+      ...delivery,
+      tracking_number: pack ? (pack.tracking_number || pack.package_reading || null) : null,
+      receiver_name: pack ? (pack.receiver_name || null) : null,
+      package_status: packageStatus,
+      order_status: orderStatus,
+      order_status_label: formatOrderStatus(orderStatus),
+      payment_method: method,
+      payment_status: effectivePaymentStatus,
+      payment_status_label: formatPaymentStatus(effectivePaymentStatus)
+    };
+  });
+}
 
 // [FORMAT] Convert numeric values into THB currency format.
 function formatTHB(value, fallback = "-") {
@@ -27,6 +273,77 @@ function formatTHB(value, fallback = "-") {
   if (!Number.isFinite(numericValue)) return fallback;
   return thbCurrencyFormatter.format(numericValue);
 }
+
+// [DATE] Parse a variety of backend date/time strings into a Date instance.
+// - YYYY-MM-DD -> treated as UTC midnight
+// - YYYY-MM-DD HH:mm:ss -> treated as UTC (adds Z) so display shifts to Asia/Bangkok (+7)
+// - ISO strings with/without timezone are supported
+function parseFlexibleDate(rawValue) {
+  if (!rawValue && rawValue !== 0) return null;
+  if (rawValue instanceof Date) {
+    const ts = rawValue.getTime();
+    return Number.isFinite(ts) ? rawValue : null;
+  }
+
+  const value = String(rawValue).trim();
+  if (!value) return null;
+
+  const dateOnlyMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnlyMatch) {
+    const year = Number.parseInt(dateOnlyMatch[1], 10);
+    const month = Number.parseInt(dateOnlyMatch[2], 10);
+    const day = Number.parseInt(dateOnlyMatch[3], 10);
+    const ts = Date.UTC(year, month - 1, day);
+    return Number.isFinite(ts) ? new Date(ts) : null;
+  }
+
+  // Treat naive datetime strings as Bangkok local time (GMT+7).
+  const dateTimeMatch = value.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (dateTimeMatch) {
+    const year = Number.parseInt(dateTimeMatch[1], 10);
+    const month = Number.parseInt(dateTimeMatch[2], 10);
+    const day = Number.parseInt(dateTimeMatch[3], 10);
+    const hour = Number.parseInt(dateTimeMatch[4], 10);
+    const minute = Number.parseInt(dateTimeMatch[5], 10);
+    const second = Number.parseInt(dateTimeMatch[6] || "00", 10);
+    const ts = Date.UTC(year, month - 1, day, hour - 7, minute, second);
+    return Number.isFinite(ts) ? new Date(ts) : null;
+  }
+
+  // ISO string without timezone: also assume Bangkok local time.
+  const maybeIsoNoTz = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/);
+  if (maybeIsoNoTz) {
+    const year = Number.parseInt(maybeIsoNoTz[1], 10);
+    const month = Number.parseInt(maybeIsoNoTz[2], 10);
+    const day = Number.parseInt(maybeIsoNoTz[3], 10);
+    const hour = Number.parseInt(maybeIsoNoTz[4], 10);
+    const minute = Number.parseInt(maybeIsoNoTz[5], 10);
+    const second = Number.parseInt(maybeIsoNoTz[6] || "00", 10);
+    const ms = Number.parseInt(String(maybeIsoNoTz[7] || "0").padEnd(3, "0"), 10);
+    const ts = Date.UTC(year, month - 1, day, hour - 7, minute, second, ms);
+    return Number.isFinite(ts) ? new Date(ts) : null;
+  }
+
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function formatDateTH(rawValue, fallback = "-") {
+  const parsed = parseFlexibleDate(rawValue);
+  if (!parsed) return fallback;
+  return thDateFormatter.format(parsed);
+}
+
+function formatDateTimeTH(rawValue, fallback = "-") {
+  const parsed = parseFlexibleDate(rawValue);
+  if (!parsed) return fallback;
+  return thDateTimeFormatter.format(parsed);
+}
+
+// Make formatting helpers available to all views.
+// (res.locals is set per-request below; app.locals covers any edge cases.)
+app.locals.formatDateTH = formatDateTH;
+app.locals.formatDateTimeTH = formatDateTimeTH;
 
 // [FORMAT] Normalize different delivery date inputs into YYYY-MM keys.
 function toDeliveryDateKey(rawValue) {
@@ -362,6 +679,22 @@ app.use((req, res, next) => {
     : null;
   res.locals.rolePath = (targetPath) => targetPath;
   res.locals.formatTHB = formatTHB;
+  res.locals.formatDateTH = formatDateTH;
+  res.locals.formatDateTimeTH = formatDateTimeTH;
+  res.locals.normalizePaymentMethod = normalizePaymentMethod;
+  res.locals.formatPaymentMethod = formatPaymentMethod;
+  res.locals.formatPaymentStatus = formatPaymentStatus;
+  res.locals.normalizeOrderStatus = normalizeOrderStatus;
+  res.locals.formatOrderStatus = formatOrderStatus;
+  res.locals.paymentMethodOptions = paymentMethodOrder.map((method) => ({
+    value: method,
+    label: paymentMethodLabels[method]
+  }));
+  res.locals.orderStatusOptions = orderStatusOrder.map((status) => ({
+    value: status,
+    label: orderStatusLabels[status]
+  }));
+  res.locals.expressDeliveryAdditionalCharge = expressDeliveryAdditionalCharge;
   next();
 });
 
@@ -568,17 +901,21 @@ app.get('/', async (req, res) => {
     const myDeliveries = allDeliveries.filter((d) => packageIds.has(String(d.package_id)));
     const deliveryIds = new Set(myDeliveries.map((d) => String(d.delivery_id)));
     const myPayments = allPayments.filter((p) => deliveryIds.has(String(p.delivery_id)));
+    const deliveries = enrichDeliveriesWithPaymentState(myDeliveries, myPackages, myPayments);
 
-    const openDeliveries = myDeliveries.filter((d) => {
-      const status = String(d.status || "").toLowerCase();
-      return status === "unpaid" || status === "overdue";
+    const openDeliveries = deliveries.filter((d) => {
+      const paymentStatus = String(d.payment_status || "").toLowerCase().trim();
+      const deliveryStatus = String(d.status || "").toLowerCase().trim();
+      return paymentStatus === "unpaid"
+        || paymentStatus === "pending_payment"
+        || deliveryStatus === "overdue";
     });
     const dueAmount = openDeliveries.reduce((sum, delivery) => {
       const amount = Number.parseFloat(delivery.amount);
       return sum + (Number.isFinite(amount) ? amount : 0);
     }, 0);
 
-    const recentDeliveries = [...myDeliveries].sort((a, b) => {
+    const recentDeliveries = [...deliveries].sort((a, b) => {
       const left = new Date(a.due_date || a.created_at || 0).getTime();
       const right = new Date(b.due_date || b.created_at || 0).getTime();
       return left - right;
@@ -595,7 +932,7 @@ app.get('/', async (req, res) => {
         error: null,
         summary: {
           packagesCount: myPackages.length,
-          deliveriesCount: myDeliveries.length,
+          deliveriesCount: deliveries.length,
           openDeliveriesCount: openDeliveries.length,
           paymentsCount: myPayments.length,
           dueAmount
@@ -640,6 +977,36 @@ app.get('/admin-dashboard', requireAdmin, async (req, res) => {
     const deliveries = deliveriesResp.data || [];
     const payments = paymentsResp.data || [];
     const deliveryServices = deliveryServicesResp.data || [];
+    const deliveryById = new Map(
+      deliveries.map((delivery) => [String(delivery.delivery_id), delivery])
+    );
+
+    const selectedPaymentMethod = (() => {
+      const raw = String(req.query.paymentMethod || "").trim();
+      if (!raw || raw.toLowerCase() === "all") return "all";
+      return normalizePaymentMethod(raw) || "all";
+    })();
+
+    const normalizedPayments = payments.map((payment) => {
+      const delivery = deliveryById.get(String(payment.delivery_id));
+      const normalizedMethod = normalizePaymentMethod(payment.payment_method) || "online_bank";
+      const deliveryStatus = String(delivery && delivery.status ? delivery.status : "").toLowerCase().trim();
+      let paymentStatus = String(payment.payment_status || "").toLowerCase().trim();
+
+      if (!paymentStatus) {
+        if (deliveryStatus === "paid") paymentStatus = "paid";
+        else if (normalizedMethod === "cod") paymentStatus = "pending";
+        else paymentStatus = "pending_payment";
+      }
+
+      return {
+        ...payment,
+        payment_method: normalizedMethod,
+        payment_method_label: formatPaymentMethod(normalizedMethod),
+        payment_status: paymentStatus,
+        payment_status_label: formatPaymentStatus(paymentStatus)
+      };
+    });
 
     const overdueDeliveries = deliveries.filter((d) => String(d.status || "").toLowerCase() === "overdue");
     const unpaidDeliveries = deliveries.filter((d) => String(d.status || "").toLowerCase() === "unpaid");
@@ -656,7 +1023,10 @@ app.get('/admin-dashboard', requireAdmin, async (req, res) => {
       return right - left;
     }).slice(0, 8);
 
-    const recentPayments = [...payments].sort((a, b) => {
+    const recentPayments = normalizedPayments.filter((payment) => {
+      if (selectedPaymentMethod === "all") return true;
+      return payment.payment_method === selectedPaymentMethod;
+    }).sort((a, b) => {
       const left = new Date(a.payment_date || 0).getTime();
       const right = new Date(b.payment_date || 0).getTime();
       return right - left;
@@ -677,7 +1047,7 @@ app.get('/admin-dashboard', requireAdmin, async (req, res) => {
         packagesCount: packages.length,
         deliveryServicesCount: deliveryServices.length,
         deliveriesCount: deliveries.length,
-        paymentsCount: payments.length,
+        paymentsCount: normalizedPayments.length,
         paidDeliveriesCount: paidDeliveries.length,
         unpaidDeliveriesCount: unpaidDeliveries.length,
         overdueDeliveriesCount: overdueDeliveries.length,
@@ -685,7 +1055,8 @@ app.get('/admin-dashboard', requireAdmin, async (req, res) => {
       },
       recentUsers,
       recentPayments,
-      urgentDeliveries
+      urgentDeliveries,
+      selectedPaymentMethod
     });
   } catch (err) {
     console.error(err.message);
@@ -712,9 +1083,10 @@ app.get('/user-dashboard', requireAuth, async (req, res) => {
       : allPackages.filter((p) => String(p.user_id) === String(req.currentUser.user_id));
 
     const packageIds = new Set(packages.map((p) => String(p.package_id)));
-    const deliveries = allDeliveries.filter((d) => packageIds.has(String(d.package_id)));
-    const deliveryIds = new Set(deliveries.map((d) => String(d.delivery_id)));
+    const ownedDeliveries = allDeliveries.filter((d) => packageIds.has(String(d.package_id)));
+    const deliveryIds = new Set(ownedDeliveries.map((d) => String(d.delivery_id)));
     const payments = allPayments.filter((p) => deliveryIds.has(String(p.delivery_id)));
+    const deliveries = enrichDeliveriesWithPaymentState(ownedDeliveries, packages, payments);
 
     const paidDeliveriesCount = deliveries.filter((d) => String(d.status || "").toLowerCase() === "paid").length;
     const overdueDeliveriesCount = deliveries.filter((d) => String(d.status || "").toLowerCase() === "overdue").length;
@@ -964,26 +1336,385 @@ app.get('/packages', requireAdmin, async (req, res) => {
 // [DELIVERY] List deliveries (filtered by ownership for non-admins).
 app.get('/deliveries', requireAuth, async (req, res) => {
   try {
-    const resp = await axios.get(`${base_url}/deliveries`);
-    let deliveries = resp.data || [];
+    const [deliveriesResp, packagesResp, paymentsResp] = await Promise.all([
+      axios.get(`${base_url}/deliveries`),
+      axios.get(`${base_url}/packages`),
+      axios.get(`${base_url}/payments`)
+    ]);
+    const allDeliveries = deliveriesResp.data || [];
+    const allPackages = packagesResp.data || [];
+    const allPayments = paymentsResp.data || [];
+    let deliveryPool = allDeliveries;
+    let paymentPool = allPayments;
+    const nameFilterRaw = String(req.query.name || "").trim();
+    const nameFilter = nameFilterRaw.toLowerCase();
+    const paymentMethodQuery = String(req.query.payment_method || "").trim();
+    const selectedPaymentMethod = !paymentMethodQuery || paymentMethodQuery.toLowerCase() === "all"
+      ? "all"
+      : (normalizePaymentMethod(paymentMethodQuery) || "all");
+    const paymentStatusQuery = String(req.query.payment_status || "all").toLowerCase().trim();
+    const selectedPaymentStatus = paymentStatusQuery === "paid" || paymentStatusQuery === "unpaid"
+      ? paymentStatusQuery
+      : "all";
+    const isAdmin = req.currentRole === "admin";
+    const myPackages = isAdmin
+      ? []
+      : allPackages.filter((pack) => String(pack.user_id) === String(req.currentUser.user_id));
 
-    if (!req.currentUser.role || req.currentUser.role !== "admin") {
-      const packagesResp = await axios.get(`${base_url}/packages`);
-      const myPackageIds = new Set(
-        (packagesResp.data || [])
-          .filter((p) => String(p.user_id) === String(req.currentUser.user_id))
-          .map((p) => String(p.package_id))
+    if (!isAdmin) {
+      const packageIdsWithDelivery = new Set(
+        deliveryPool.map((delivery) => String(delivery.package_id))
       );
-      deliveries = deliveries.filter((d) => myPackageIds.has(String(d.package_id)));
+      const missingPackages = myPackages
+        .map((pack) => ({
+          packageId: Number.parseInt(pack.package_id, 10),
+          weight: pack.weight,
+          packageStatus: String(pack.package_status || "active").toLowerCase().trim()
+        }))
+        .filter((item) => Number.isFinite(item.packageId) && item.packageId > 0)
+        .filter((item) => item.packageStatus !== "cancelled")
+        .filter((item) => !packageIdsWithDelivery.has(String(item.packageId)));
+
+      if (missingPackages.length) {
+        await Promise.all(
+          missingPackages.map(async ({ packageId, weight }) => {
+            try {
+              await axios.post(
+                `${base_url}/deliveries`,
+                buildCustomerAutoDeliveryPayload(packageId, weight)
+              );
+            } catch (autoCreateErr) {
+              console.error(
+                `Auto-create delivery failed for package ${packageId}:`,
+                autoCreateErr.message
+              );
+            }
+          })
+        );
+
+        const [refreshDeliveriesResp, refreshPaymentsResp] = await Promise.all([
+          axios.get(`${base_url}/deliveries`),
+          axios.get(`${base_url}/payments`)
+        ]);
+        deliveryPool = refreshDeliveriesResp.data || [];
+        paymentPool = refreshPaymentsResp.data || [];
+      }
     }
+
+    const packageById = new Map(
+      allPackages.map((pack) => [String(pack.package_id), pack])
+    );
+    const paymentByDeliveryId = new Map(
+      paymentPool.map((payment) => [String(payment.delivery_id), payment])
+    );
+    const myPackageIds = new Set(
+      myPackages.map((pack) => String(pack.package_id))
+    );
+
+    let deliveries = isAdmin
+      ? deliveryPool
+      : deliveryPool.filter((delivery) => myPackageIds.has(String(delivery.package_id)));
+
+    deliveries = deliveries.map((delivery) => {
+      const pack = packageById.get(String(delivery.package_id)) || null;
+      const payment = paymentByDeliveryId.get(String(delivery.delivery_id)) || null;
+      const method = normalizePaymentMethod(
+        (payment && payment.payment_method) || delivery.payment_method
+      ) || "online_bank";
+      const packageStatus = String(pack && pack.package_status ? pack.package_status : "active")
+        .toLowerCase()
+        .trim() || "active";
+      const orderStatus = packageStatus === "cancelled"
+        ? "cancelled"
+        : (normalizeOrderStatus(delivery.order_status) || "processing");
+      const deliveryStatus = String(delivery.status || "").toLowerCase().trim();
+      const rawPaymentStatus = String(payment && payment.payment_status ? payment.payment_status : "")
+        .toLowerCase()
+        .trim();
+      let effectivePaymentStatus = rawPaymentStatus;
+
+      if (!effectivePaymentStatus) {
+        if (method === "cod" && orderStatus !== "delivered") {
+          effectivePaymentStatus = "pending";
+        } else {
+          effectivePaymentStatus = deliveryStatus === "paid" ? "paid" : "unpaid";
+        }
+      }
+      if (method === "cod" && orderStatus !== "delivered" && effectivePaymentStatus !== "paid") {
+        effectivePaymentStatus = "pending";
+      }
+      if (packageStatus === "cancelled") {
+        effectivePaymentStatus = "cancelled";
+      }
+      if (effectivePaymentStatus === "pending_payment") {
+        // Pending bank/promptpay still behaves as unpaid for customer "Pay Now" action.
+        effectivePaymentStatus = "unpaid";
+      }
+
+      return {
+        ...delivery,
+        tracking_number: pack ? (pack.tracking_number || pack.package_reading || null) : null,
+        receiver_name: pack ? (pack.receiver_name || null) : null,
+        package_status: packageStatus,
+        order_status: orderStatus,
+        order_status_label: formatOrderStatus(orderStatus),
+        payment_method: method,
+        payment_status: effectivePaymentStatus,
+        payment_status_label: formatPaymentStatus(effectivePaymentStatus)
+      };
+    });
+
+    if (nameFilter) {
+      deliveries = deliveries.filter((delivery) => {
+        const receiverName = String(delivery.receiver_name || "").toLowerCase();
+        const trackingNumber = String(delivery.tracking_number || "").toLowerCase();
+        const deliveryId = String(delivery.delivery_id || "").toLowerCase();
+        return receiverName.includes(nameFilter)
+          || trackingNumber.includes(nameFilter)
+          || deliveryId.includes(nameFilter);
+      });
+    }
+
+    if (selectedPaymentMethod !== "all") {
+      deliveries = deliveries.filter((delivery) => {
+        return (normalizePaymentMethod(delivery.payment_method) || "online_bank") === selectedPaymentMethod;
+      });
+    }
+
+    if (selectedPaymentStatus !== "all") {
+      deliveries = deliveries.filter((delivery) => {
+        const statusKey = String(delivery.payment_status || "").toLowerCase().trim();
+        if (selectedPaymentStatus === "paid") return statusKey === "paid";
+        return statusKey === "unpaid" || statusKey === "pending" || statusKey === "pending_payment" || statusKey === "overdue";
+      });
+    }
+
+    const returnToParams = new URLSearchParams();
+    if (nameFilterRaw) returnToParams.set("name", nameFilterRaw);
+    if (selectedPaymentMethod !== "all") returnToParams.set("payment_method", selectedPaymentMethod);
+    if (selectedPaymentStatus !== "all") returnToParams.set("payment_status", selectedPaymentStatus);
+    const returnTo = returnToParams.toString()
+      ? `/deliveries?${returnToParams.toString()}`
+      : "/deliveries";
 
     res.render('deliveries', {
       deliveries,
-      message: req.query.message || null
+      message: req.query.message || null,
+      filters: {
+        name: nameFilterRaw,
+        paymentMethod: selectedPaymentMethod,
+        paymentStatus: selectedPaymentStatus
+      },
+      returnTo
     });
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Error loading deliveries');
+  }
+});
+
+// [DELIVERY] Admin updates order status directly from deliveries list.
+app.post('/deliveries/:id/order-status', requireAdmin, async (req, res) => {
+  const deliveryId = Number.parseInt(req.params.id, 10);
+  const orderStatus = normalizeOrderStatus(req.body.order_status);
+  const returnTo = safeRedirectPath(req.body.return_to || '/deliveries');
+
+  if (!Number.isFinite(deliveryId) || deliveryId <= 0) {
+    return res.redirect(withNotice(returnTo, 'Invalid delivery id.', 'error'));
+  }
+  if (!orderStatus) {
+    return res.redirect(
+      withNotice(
+        returnTo,
+        'Order status must be one of: Processing, In Transit, Delivered.',
+        'error'
+      )
+    );
+  }
+
+  try {
+    const response = await axios.put(
+      `${base_url}/deliveries/${deliveryId}/order-status`,
+      { order_status: orderStatus }
+    );
+    const data = response.data || {};
+    const message = data.message || `Order status updated to ${formatOrderStatus(orderStatus)}.`;
+    return res.redirect(withNotice(returnTo, message, 'success'));
+  } catch (err) {
+    const apiMessage = err.response && err.response.data && err.response.data.message;
+    const message = apiMessage || 'Failed to update order status.';
+    return res.redirect(withNotice(returnTo, message, 'error'));
+  }
+});
+
+// [DELIVERY] Customer cancellation for paid non-COD deliveries in pending/processing stage.
+app.post('/deliveries/:id/cancel', requireAuth, async (req, res) => {
+  const deliveryId = Number.parseInt(req.params.id, 10);
+  const returnTo = safeRedirectPath(req.body.return_to || '/deliveries');
+
+  if (!Number.isFinite(deliveryId) || deliveryId <= 0) {
+    return res.redirect(withNotice(returnTo, 'Invalid delivery id.', 'error'));
+  }
+  if (req.currentRole === "admin") {
+    return res.redirect(withNotice(returnTo, 'Customer cancellation is only available for customer accounts.', 'error'));
+  }
+
+  try {
+    const [deliveryResp, packagesResp] = await Promise.all([
+      axios.get(`${base_url}/deliveries/${deliveryId}`),
+      axios.get(`${base_url}/packages`)
+    ]);
+    const delivery = deliveryResp.data || null;
+    if (!delivery) {
+      return res.redirect(withNotice(returnTo, 'Delivery not found.', 'error'));
+    }
+
+    const pack = (packagesResp.data || []).find(
+      (item) => String(item.package_id) === String(delivery.package_id)
+    ) || null;
+    if (!pack || String(pack.user_id) !== String(req.currentUser.user_id)) {
+      return res.status(403).render('access-denied', {
+        message: "You can only cancel your own deliveries."
+      });
+    }
+
+    const response = await axios.post(
+      `${base_url}/deliveries/${deliveryId}/cancel`,
+      { user_id: req.currentUser.user_id }
+    );
+    const data = response.data || {};
+    const message = data.message || 'Delivery cancelled successfully.';
+    return res.redirect(withNotice(returnTo, message, 'success'));
+  } catch (err) {
+    const apiMessage = err.response && err.response.data && err.response.data.message;
+    const message = apiMessage || 'Failed to cancel delivery.';
+    return res.redirect(withNotice(returnTo, message, 'error'));
+  }
+});
+
+// [PAYMENT] Render customer payment page for one delivery.
+app.get('/payments/:deliveryId', requireAuth, async (req, res) => {
+  try {
+    const deliveryResp = await axios.get(`${base_url}/deliveries/${req.params.deliveryId}`);
+    const delivery = deliveryResp.data || {};
+    const [packagesResp, paymentsResp] = await Promise.all([
+      axios.get(`${base_url}/packages`),
+      axios.get(`${base_url}/payments`)
+    ]);
+    const pack = (packagesResp.data || []).find(
+      (item) => String(item.package_id) === String(delivery.package_id)
+    ) || null;
+    const deliveryMethod = normalizePaymentMethod(delivery.payment_method) || "online_bank";
+    const orderStatus = normalizeOrderStatus(delivery.order_status) || "processing";
+
+    if (req.currentRole !== "admin") {
+      const ownsDelivery = pack && String(pack.user_id) === String(req.currentUser.user_id);
+      if (!ownsDelivery) {
+        return res.status(403).render('access-denied', {
+          message: "You can only pay your own deliveries."
+        });
+      }
+    }
+
+    const paymentRaw = (paymentsResp.data || [])
+      .filter((payment) => String(payment.delivery_id) === String(delivery.delivery_id))
+      .sort((left, right) => {
+        const leftTime = new Date(left.payment_date || left.paid_at || 0).getTime();
+        const rightTime = new Date(right.payment_date || right.paid_at || 0).getTime();
+        if (rightTime !== leftTime) return rightTime - leftTime;
+        const leftId = Number.parseInt(left.payment_id, 10);
+        const rightId = Number.parseInt(right.payment_id, 10);
+        if (Number.isFinite(leftId) && Number.isFinite(rightId)) return rightId - leftId;
+        return 0;
+      })[0] || null;
+    const payment = paymentRaw
+      ? (() => {
+        const method = normalizePaymentMethod(paymentRaw.payment_method) || "online_bank";
+        const rawStatus = String(paymentRaw.payment_status || "").toLowerCase().trim();
+        const fallbackStatus = method === "cod" && orderStatus !== "delivered"
+          ? "pending"
+          : (String(delivery.status || "").toLowerCase().trim() === "paid" ? "paid" : "unpaid");
+        const status = rawStatus || fallbackStatus;
+        return {
+          ...paymentRaw,
+          payment_method: method,
+          payment_method_label: formatPaymentMethod(method),
+          payment_status: status,
+          payment_status_label: formatPaymentStatus(status)
+        };
+      })()
+      : null;
+
+    return res.render('payment-checkout', {
+      delivery: {
+        ...delivery,
+        payment_method: deliveryMethod,
+        order_status: orderStatus,
+        package_status: pack ? (pack.package_status || "active") : "active",
+        tracking_number: pack ? (pack.tracking_number || pack.package_reading || null) : null,
+        receiver_name: pack ? (pack.receiver_name || null) : null
+      },
+      existingPayment: payment,
+      error: req.query.error || null
+    });
+  } catch (err) {
+    const status = err.response && err.response.status;
+    if (status === 404) {
+      return res.status(404).send('Delivery not found');
+    }
+    console.error(err.message);
+    return res.status(500).send('Error loading payment page');
+  }
+});
+
+// [PAYMENT] Submit customer payment and redirect to deliveries.
+app.post('/payments/:deliveryId', requireAuth, async (req, res) => {
+  try {
+    const deliveryResp = await axios.get(`${base_url}/deliveries/${req.params.deliveryId}`);
+    const delivery = deliveryResp.data || {};
+    const packagesResp = await axios.get(`${base_url}/packages`);
+    const pack = (packagesResp.data || []).find(
+      (item) => String(item.package_id) === String(delivery.package_id)
+    ) || null;
+
+    if (req.currentRole !== "admin") {
+      const ownsDelivery = pack && String(pack.user_id) === String(req.currentUser.user_id);
+      if (!ownsDelivery) {
+        return res.status(403).render('access-denied', {
+          message: "You can only pay your own deliveries."
+        });
+      }
+    }
+
+    const selectedMethod = normalizePaymentMethod(req.body.payment_method)
+      || normalizePaymentMethod(delivery.payment_method)
+      || "online_bank";
+    const deliveryMethod = normalizePaymentMethod(delivery.payment_method) || "online_bank";
+    if (deliveryMethod === "cod" || selectedMethod === "cod") {
+      await axios.put(`${base_url}/deliveries/${req.params.deliveryId}/payment-method`, {
+        payment_method: "cod"
+      });
+      return res.redirect('/deliveries');
+    }
+    const payload = {
+      delivery_id: req.params.deliveryId,
+      payment_method: selectedMethod
+    };
+    const payResp = await axios.post(`${base_url}/payments`, payload);
+    const payData = payResp.data || {};
+    const noticeMessage = payData.message || (
+      String(payData.payment_status || "").toLowerCase() === "paid"
+        ? "Payment completed successfully."
+        : "Payment submitted successfully."
+    );
+    const noticeType = String(payData.payment_status || "").toLowerCase() === "paid"
+      ? "success"
+      : "warning";
+    return res.redirect(withNotice('/deliveries', noticeMessage, noticeType));
+  } catch (err) {
+    const apiMessage = err.response && err.response.data && err.response.data.message;
+    const message = apiMessage || 'Payment failed';
+    return res.redirect(withNotice(`/payments/${req.params.deliveryId}`, message, "error"));
   }
 });
 
@@ -1020,9 +1751,17 @@ app.get('/invoice/:deliveryId', requireAuth, async (req, res) => {
     const service = (deliveryServicesResp.data || []).find(
       (s) => String(s.service_id) === String(pack && pack.service_id)
     ) || null;
-    const payment = (paymentsResp.data || []).find(
-      (p) => String(p.delivery_id) === String(delivery.delivery_id)
-    ) || null;
+    const payment = (paymentsResp.data || [])
+      .filter((p) => String(p.delivery_id) === String(delivery.delivery_id))
+      .sort((left, right) => {
+        const leftTime = new Date(left.payment_date || left.paid_at || 0).getTime();
+        const rightTime = new Date(right.payment_date || right.paid_at || 0).getTime();
+        if (rightTime !== leftTime) return rightTime - leftTime;
+        const leftId = Number.parseInt(left.payment_id, 10);
+        const rightId = Number.parseInt(right.payment_id, 10);
+        if (Number.isFinite(leftId) && Number.isFinite(rightId)) return rightId - leftId;
+        return 0;
+      })[0] || null;
 
     let accountUser = null;
     if (pack && pack.user_id) {
@@ -1083,8 +1822,13 @@ app.get("/create-delivery-service", requireAdmin, (req, res) => {
 // [DELIVERY SERVICE] Create a delivery service record.
 app.post("/create-delivery-service", requireAdmin, async (req, res) => {
   try {
+    const parsedPriceRate = Number.parseFloat(req.body.price_rate);
+    const priceRate = Number.isFinite(parsedPriceRate)
+      ? Math.round(parsedPriceRate * 100) / 100
+      : null;
     const data = {
-      service_name: req.body.service_name
+      service_name: req.body.service_name,
+      price_rate: priceRate
     };
     await axios.post(base_url + '/delivery-services', data);
     res.redirect("/delivery-services");
@@ -1097,29 +1841,77 @@ app.post("/create-delivery-service", requireAdmin, async (req, res) => {
 // [PAYMENT] List payments (filtered for non-admin users).
 app.get('/payments', requireAuth, async (req, res) => {
   try {
-    const resp = await axios.get(`${base_url}/payments`);
-    let payments = resp.data || [];
+    const [paymentsResp, deliveriesResp] = await Promise.all([
+      axios.get(`${base_url}/payments`),
+      axios.get(`${base_url}/deliveries`)
+    ]);
+    let payments = paymentsResp.data || [];
+    const deliveries = deliveriesResp.data || [];
+    const deliveryAmountById = new Map(
+      deliveries.map((delivery) => [
+        String(delivery.delivery_id),
+        Number.parseFloat(delivery.amount)
+      ])
+    );
 
     if (!req.currentUser.role || req.currentUser.role !== "admin") {
-      const [packagesResp, deliveriesResp] = await Promise.all([
-        axios.get(`${base_url}/packages`),
-        axios.get(`${base_url}/deliveries`)
-      ]);
-      const myPackageIds = new Set(
-        (packagesResp.data || [])
-          .filter((p) => String(p.user_id) === String(req.currentUser.user_id))
-          .map((p) => String(p.package_id))
+      const currentUserId = String(req.currentUser.user_id);
+      const directPayments = payments.filter(
+        (payment) => String(payment.user_id || "").trim() === currentUserId
       );
-      const myDeliveryIds = new Set(
-        (deliveriesResp.data || [])
-          .filter((d) => myPackageIds.has(String(d.package_id)))
-          .map((d) => String(d.delivery_id))
+      const needsFallbackFilter = payments.some(
+        (payment) => String(payment.user_id || "").trim() === ""
       );
-      payments = payments.filter((p) => myDeliveryIds.has(String(p.delivery_id)));
+
+      if (!needsFallbackFilter) {
+        payments = directPayments;
+      } else {
+        const packagesResp = await axios.get(`${base_url}/packages`);
+        const myPackageIds = new Set(
+          (packagesResp.data || [])
+            .filter((p) => String(p.user_id) === currentUserId)
+            .map((p) => String(p.package_id))
+        );
+        const myDeliveryIds = new Set(
+          deliveries
+            .filter((d) => myPackageIds.has(String(d.package_id)))
+            .map((d) => String(d.delivery_id))
+        );
+        const fallbackPayments = payments.filter((payment) => {
+          if (String(payment.user_id || "").trim() !== "") return false;
+          return myDeliveryIds.has(String(payment.delivery_id));
+        });
+
+        const mergedByKey = new Map();
+        [...directPayments, ...fallbackPayments].forEach((payment) => {
+          const key = String(payment.payment_id || payment.delivery_id || "");
+          if (!key) return;
+          mergedByKey.set(key, payment);
+        });
+        payments = Array.from(mergedByKey.values());
+      }
     }
 
+    payments = payments.map((payment) => {
+      const method = normalizePaymentMethod(payment.payment_method) || "online_bank";
+      const statusRaw = String(payment.payment_status || "").toLowerCase().trim();
+      const status = statusRaw || (method === "cod" ? "pending" : "pending_payment");
+      const rawAmount = deliveryAmountById.get(String(payment.delivery_id));
+      const costAmount = Number.isFinite(rawAmount)
+        ? Math.round(rawAmount * 100) / 100
+        : null;
+      return {
+        ...payment,
+        payment_method: method,
+        payment_method_label: formatPaymentMethod(method),
+        payment_status: status,
+        payment_status_label: formatPaymentStatus(status),
+        cost_amount: costAmount
+      };
+    });
+
     const successMessage = req.query.paid === "1"
-      ? "Payment completed and delivery marked as paid."
+      ? "Payment completed successfully."
       : null;
     res.render('payments', {
       payments,
@@ -1131,11 +1923,33 @@ app.get('/payments', requireAuth, async (req, res) => {
   }
 });
 
+// [PAYMENT] Admin approval for pending online-bank/promptpay payments.
+app.post('/payments/:id/approve', requireAdmin, async (req, res) => {
+  const paymentId = String(req.params.id || "").trim();
+  const returnTo = req.body.return_to && String(req.body.return_to).trim()
+    ? String(req.body.return_to).trim()
+    : '/admin-dashboard';
+
+  try {
+    const response = await axios.put(`${base_url}/payments/${paymentId}/approve`);
+    const message = response.data && response.data.message
+      ? response.data.message
+      : 'Payment approved.';
+    return res.redirect(withNotice(returnTo, message, "success"));
+  } catch (err) {
+    const apiMessage = err.response && err.response.data && err.response.data.message;
+    const message = apiMessage || "Failed to approve payment";
+    return res.redirect(withNotice(returnTo, message, "error"));
+  }
+});
+
 // [PAYMENT] Render pay-delivery page with ownership validation.
 app.get('/pay-delivery/:deliveryId', requireAuth, async (req, res) => {
   try {
     const deliveryResp = await axios.get(`${base_url}/deliveries/${req.params.deliveryId}`);
     const delivery = deliveryResp.data;
+    delivery.payment_method = normalizePaymentMethod(delivery.payment_method) || "online_bank";
+    delivery.order_status = normalizeOrderStatus(delivery.order_status) || "processing";
 
     if (req.currentUser.role !== "admin") {
       const packagesResp = await axios.get(`${base_url}/packages`);
@@ -1153,9 +1967,34 @@ app.get('/pay-delivery/:deliveryId', requireAuth, async (req, res) => {
     }
 
     const paymentsResp = await axios.get(`${base_url}/payments`);
-    const existingPayment = (paymentsResp.data || []).find(
-      (p) => String(p.delivery_id) === String(delivery.delivery_id)
-    ) || null;
+    const existingPaymentRaw = (paymentsResp.data || [])
+      .filter((p) => String(p.delivery_id) === String(delivery.delivery_id))
+      .sort((left, right) => {
+        const leftTime = new Date(left.payment_date || left.paid_at || 0).getTime();
+        const rightTime = new Date(right.payment_date || right.paid_at || 0).getTime();
+        if (rightTime !== leftTime) return rightTime - leftTime;
+        const leftId = Number.parseInt(left.payment_id, 10);
+        const rightId = Number.parseInt(right.payment_id, 10);
+        if (Number.isFinite(leftId) && Number.isFinite(rightId)) return rightId - leftId;
+        return 0;
+      })[0] || null;
+    const existingPayment = existingPaymentRaw
+      ? (() => {
+        const method = normalizePaymentMethod(existingPaymentRaw.payment_method) || "online_bank";
+        const statusRaw = String(existingPaymentRaw.payment_status || "").toLowerCase().trim();
+        const fallbackStatus = method === "cod" && delivery.order_status !== "delivered"
+          ? "pending"
+          : (String(delivery.status || "").toLowerCase().trim() === "paid" ? "paid" : "pending_payment");
+        const status = statusRaw || fallbackStatus;
+        return {
+          ...existingPaymentRaw,
+          payment_method: method,
+          payment_method_label: formatPaymentMethod(method),
+          payment_status: status,
+          payment_status_label: formatPaymentStatus(status)
+        };
+      })()
+      : null;
 
     res.render('pay-delivery', {
       delivery,
@@ -1175,12 +2014,11 @@ app.get('/pay-delivery/:deliveryId', requireAuth, async (req, res) => {
 // [PAYMENT] Submit payment and update delivery status.
 app.post('/pay-delivery/:deliveryId', requireAuth, async (req, res) => {
   try {
+    const deliveryResp = await axios.get(`${base_url}/deliveries/${req.params.deliveryId}`);
+    const delivery = deliveryResp.data || {};
+
     if (req.currentUser.role !== "admin") {
-      const [deliveryResp, packagesResp] = await Promise.all([
-        axios.get(`${base_url}/deliveries/${req.params.deliveryId}`),
-        axios.get(`${base_url}/packages`)
-      ]);
-      const delivery = deliveryResp.data;
+      const packagesResp = await axios.get(`${base_url}/packages`);
       const ownsDelivery = (packagesResp.data || []).some(
         (p) =>
           String(p.package_id) === String(delivery.package_id) &&
@@ -1194,16 +2032,32 @@ app.post('/pay-delivery/:deliveryId', requireAuth, async (req, res) => {
       }
     }
 
+    const preferredMethod = normalizePaymentMethod(delivery.payment_method) || "online_bank";
+    const selectedMethod = normalizePaymentMethod(req.body.payment_method) || preferredMethod;
+    if (preferredMethod === "cod" || selectedMethod === "cod") {
+      await axios.put(`${base_url}/deliveries/${req.params.deliveryId}/payment-method`, {
+        payment_method: "cod"
+      });
+      return res.redirect('/deliveries');
+    }
     const payload = {
       delivery_id: req.params.deliveryId,
-      payment_method: req.body.payment_method,
-      transaction_ref: req.body.transaction_ref
+      payment_method: selectedMethod
     };
-    await axios.post(`${base_url}/payments`, payload);
+    const payResp = await axios.post(`${base_url}/payments`, payload);
+    const payData = payResp.data || {};
+    const noticeMessage = payData.message || (
+      String(payData.payment_status || "").toLowerCase() === "paid"
+        ? "Payment completed successfully."
+        : "Payment submitted successfully."
+    );
+    const noticeType = String(payData.payment_status || "").toLowerCase() === "paid"
+      ? "success"
+      : "warning";
     res.redirect(withNotice(
       '/payments',
-      'Payment completed and delivery marked as paid.',
-      'success'
+      noticeMessage,
+      noticeType
     ));
   } catch (err) {
     const apiMessage = err.response && err.response.data && err.response.data.message;
@@ -1274,19 +2128,40 @@ app.get("/delete/:id", requireAdmin, async (req, res) => {
   }
 });
 
-// [PACKAGE] Render create-package form with user/delivery service options.
-app.get("/create-package", requireAdmin, async (req, res) => {
+// [PACKAGE] Render create-package form with role-based field visibility.
+app.get("/create-package", requireAuth, async (req, res) => {
   try {
-    const usersResp = await axios.get(base_url + '/users');
     const servicesResp = await axios.get(base_url + '/delivery-services');
+    const deliveryServices = servicesResp.data || [];
+    const isAdmin = req.currentRole === "admin";
+    const usersResp = isAdmin ? await axios.get(base_url + '/users') : { data: [] };
+    const users = usersResp.data || [];
+    const defaultServiceId = getDefaultServiceId(deliveryServices);
     res.render("create-package", {
-      users: usersResp.data,
-      deliveryServices: servicesResp.data,
+      users,
+      deliveryServices,
+      canManualPackageConfig: isAdmin,
+      defaultServiceId,
+      defaultServiceName: (
+        deliveryServices.find((service) => Number.parseInt(service.service_id, 10) === defaultServiceId) || {}
+      ).service_name || null,
+      backPath: isAdmin ? "/packages" : "/user-dashboard",
       error: null,
       values: {
         tracking_number: "",
-        user_id: "",
-        service_id: ""
+        user_id: isAdmin ? "" : String(req.currentUser.user_id || ""),
+        service_id: defaultServiceId ? String(defaultServiceId) : "",
+        weight: "",
+        receiver_name: "",
+        receiver_phone: "",
+        house_number: "",
+        village_no: "",
+        soi: "",
+        road: "",
+        subdistrict: "",
+        district: "",
+        province: "",
+        postal_code: ""
       }
     });
   } catch (err) {
@@ -1295,33 +2170,154 @@ app.get("/create-package", requireAdmin, async (req, res) => {
   }
 });
 
-// [PACKAGE] Validate and create a package record.
-app.post("/create-package", requireAdmin, async (req, res) => {
-  const trackingNumber = String(req.body.tracking_number || req.body.meter_reading || "").trim();
-  const userId = String(req.body.user_id || "").trim();
+// [PACKAGE] Validate and create a package record with role-based restrictions.
+app.post("/create-package", requireAuth, async (req, res) => {
+  const isAdmin = req.currentRole === "admin";
+  const trackingNumber = isAdmin
+    ? String(req.body.tracking_number || req.body.meter_reading || "").trim()
+    : "";
+  const userId = isAdmin
+    ? String(req.body.user_id || "").trim()
+    : String(req.currentUser.user_id || "").trim();
   const serviceId = String(req.body.service_id || "").trim();
+  const rawWeight = String(req.body.weight || "").trim();
+  const weight = normalizeWeight(rawWeight);
+  const receiverName = String(req.body.receiver_name || "").trim();
+  const receiverPhone = digitsOnly(req.body.receiver_phone);
+  const houseNumber = String(req.body.house_number || "").trim();
+  const villageNo = String(req.body.village_no || "").trim();
+  const soi = String(req.body.soi || "").trim();
+  const road = String(req.body.road || "").trim();
+  const subdistrict = String(req.body.subdistrict || "").trim();
+  const district = String(req.body.district || "").trim();
+  const province = String(req.body.province || "").trim();
+  const postalCode = digitsOnly(req.body.postal_code);
   const data = {
-    tracking_number: trackingNumber,
+    tracking_number: trackingNumber || undefined,
     user_id: userId,
-    service_id: serviceId
+    service_id: serviceId || undefined,
+    weight: rawWeight,
+    receiver_name: receiverName,
+    receiver_phone: receiverPhone,
+    house_number: houseNumber,
+    village_no: villageNo,
+    soi,
+    road,
+    subdistrict,
+    district,
+    province,
+    postal_code: postalCode
   };
 
+  const validationMessage = (() => {
+    if (!userId) return "User is required.";
+    if (isAdmin && !trackingNumber) return "Tracking number is required.";
+    if (!serviceId) return "Delivery service is required.";
+    if (!Number.isFinite(weight) || weight < minPackageWeight || weight > maxPackageWeight) {
+      return `Weight must be between ${minPackageWeight} and ${maxPackageWeight} kg.`;
+    }
+    if (!receiverName) return "Receiver name is required.";
+    if (!/^0\d{9}$/.test(receiverPhone)) return "Receiver phone number must be exactly 10 digits, numeric only, and start with 0.";
+    if (!houseNumber) return "House number is required.";
+    if (!subdistrict) return "Subdistrict is required.";
+    if (!district) return "District is required.";
+    if (!province) return "Province is required.";
+    if (!/^\d{5}$/.test(postalCode)) return "Postal code must be exactly 5 digits.";
+    return null;
+  })();
+
+  if (validationMessage) {
+    try {
+      const servicesResp = await axios.get(base_url + '/delivery-services');
+      const deliveryServices = servicesResp.data || [];
+      const usersResp = isAdmin ? await axios.get(base_url + '/users') : { data: [] };
+      const users = usersResp.data || [];
+      const defaultServiceId = getDefaultServiceId(deliveryServices);
+      return res.status(400).render("create-package", {
+        users,
+        deliveryServices,
+        canManualPackageConfig: isAdmin,
+        defaultServiceId,
+        defaultServiceName: (
+          deliveryServices.find((service) => Number.parseInt(service.service_id, 10) === defaultServiceId) || {}
+        ).service_name || null,
+        backPath: isAdmin ? "/packages" : "/user-dashboard",
+        error: validationMessage,
+        values: data
+      });
+    } catch (loadErr) {
+      console.error('Create package validation fallback load failed:', loadErr.message);
+      return res.status(500).send(validationMessage);
+    }
+  }
+
   try {
-    await axios.post(base_url + '/packages', data);
-    res.redirect("/packages");
+    const packageResp = await axios.post(base_url + '/packages', {
+      ...data,
+      weight
+    });
+    if (isAdmin) {
+      return res.redirect("/packages");
+    }
+
+    const createdPackageId = Number.parseInt(
+      packageResp && packageResp.data && packageResp.data.package_id,
+      10
+    );
+    if (!Number.isFinite(createdPackageId) || createdPackageId <= 0) {
+      return res.redirect(withNotice(
+        "/deliveries",
+        "Package created. Please open Deliveries to continue payment.",
+        "info"
+      ));
+    }
+
+    try {
+      const deliveryResp = await axios.post(
+        `${base_url}/deliveries`,
+        buildCustomerAutoDeliveryPayload(createdPackageId, weight)
+      );
+      const createdDeliveryId = Number.parseInt(
+        deliveryResp && deliveryResp.data && deliveryResp.data.delivery_id,
+        10
+      );
+
+      if (Number.isFinite(createdDeliveryId) && createdDeliveryId > 0) {
+        return res.redirect(withNotice(
+          `/payments/${createdDeliveryId}`,
+          "Package created. You can complete payment now.",
+          "info"
+        ));
+      }
+    } catch (deliveryErr) {
+      console.error('Auto-create delivery failed after package creation:', deliveryErr.message);
+    }
+
+    return res.redirect(withNotice(
+      "/deliveries",
+      "Package created. Please continue from Deliveries.",
+      "info"
+    ));
   } catch (err) {
     const apiMessage = err.response && err.response.data && err.response.data.message;
     const message = apiMessage || "Error creating package";
     console.error('Create package failed:', message);
 
     try {
-      const [usersResp, servicesResp] = await Promise.all([
-        axios.get(base_url + '/users'),
-        axios.get(base_url + '/delivery-services')
-      ]);
+      const servicesResp = await axios.get(base_url + '/delivery-services');
+      const deliveryServices = servicesResp.data || [];
+      const usersResp = isAdmin ? await axios.get(base_url + '/users') : { data: [] };
+      const users = usersResp.data || [];
+      const defaultServiceId = getDefaultServiceId(deliveryServices);
       return res.status(400).render("create-package", {
-        users: usersResp.data || [],
-        deliveryServices: servicesResp.data || [],
+        users,
+        deliveryServices,
+        canManualPackageConfig: isAdmin,
+        defaultServiceId,
+        defaultServiceName: (
+          deliveryServices.find((service) => Number.parseInt(service.service_id, 10) === defaultServiceId) || {}
+        ).service_name || null,
+        backPath: isAdmin ? "/packages" : "/user-dashboard",
         error: message,
         values: data
       });
@@ -1346,12 +2342,19 @@ app.get("/create-delivery", requireAdmin, async (req, res) => {
 // [DELIVERY] Create delivery record for a package.
 app.post("/create-delivery", requireAdmin, async (req, res) => {
   try {
+    const paymentMethod = normalizePaymentMethod(req.body.payment_method) || "online_bank";
+    const parsedAdditionalCharge = Number.parseFloat(req.body.additional_charge);
+    const additionalCharge = Number.isFinite(parsedAdditionalCharge)
+      ? Math.round(parsedAdditionalCharge * 100) / 100
+      : 0;
     const data = {
       package_id: req.body.package_id,
       delivery_date: req.body.delivery_date,
-      amount: req.body.amount,
       due_date: req.body.due_date,
-      status: req.body.status || 'unpaid'
+      status: req.body.status || 'unpaid',
+      payment_method: paymentMethod,
+      order_status: req.body.order_status || 'processing',
+      additional_charge: additionalCharge
     };
     await axios.post(base_url + '/deliveries', data);
     res.redirect("/deliveries");

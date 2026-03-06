@@ -1,6 +1,12 @@
 <%- include("partials/layout-top", { title: "Deliveries" }) %>
 
 <% const list = Array.isArray(deliveries) ? deliveries : []; %>
+<% const activeFilters = (typeof filters !== "undefined" && filters) ? filters : {}; %>
+<% const selectedName = String(activeFilters.name || ""); %>
+<% const selectedPaymentMethod = String(activeFilters.paymentMethod || "all"); %>
+<% const selectedPaymentStatus = String(activeFilters.paymentStatus || "all"); %>
+<% const hasActiveFilters = !!selectedName || selectedPaymentMethod !== "all" || selectedPaymentStatus !== "all"; %>
+<% const safeReturnTo = (typeof returnTo !== "undefined" && returnTo) ? returnTo : "/deliveries"; %>
 <section class="card page-head">
   <h2>Deliveries</h2>
   <p>Total deliveries: <strong><%= list.length %></strong></p>
@@ -12,46 +18,118 @@
       <a class="btn" href="<%= rolePath('/create-delivery') %>">Create Delivery</a>
     </div>
   <% } %>
+  <form class="actions admin-payment-filter" method="get" action="<%= rolePath('/deliveries') %>">
+    <label class="field-inline" for="nameFilter">
+      <span>Name</span>
+      <input
+        id="nameFilter"
+        name="name"
+        type="text"
+        value="<%= selectedName %>"
+        placeholder="Receiver, tracking, or ID"
+      >
+    </label>
+    <label class="field-inline" for="paymentMethodFilter">
+      <span>Payment Method</span>
+      <select id="paymentMethodFilter" name="payment_method">
+        <option value="all" <%= selectedPaymentMethod === "all" ? "selected" : "" %>>All Methods</option>
+        <% (paymentMethodOptions || []).forEach((option) => { %>
+          <option value="<%= option.value %>" <%= selectedPaymentMethod === option.value ? "selected" : "" %>><%= option.label %></option>
+        <% }) %>
+      </select>
+    </label>
+    <label class="field-inline" for="paymentStatusFilter">
+      <span>Payment Status</span>
+      <select id="paymentStatusFilter" name="payment_status">
+        <option value="all" <%= selectedPaymentStatus === "all" ? "selected" : "" %>>All Statuses</option>
+        <option value="paid" <%= selectedPaymentStatus === "paid" ? "selected" : "" %>>Paid</option>
+        <option value="unpaid" <%= selectedPaymentStatus === "unpaid" ? "selected" : "" %>>Unpaid</option>
+      </select>
+    </label>
+    <button class="btn secondary" type="submit">Apply Filter</button>
+    <% if (hasActiveFilters) { %>
+      <a class="btn secondary" href="<%= rolePath('/deliveries') %>">Reset</a>
+    <% } %>
+  </form>
 </section>
 
 <section class="card">
   <% if (!list.length) { %>
     <div class="empty">No deliveries found.</div>
   <% } else { %>
-    <table>
+    <div class="table-scroll">
+    <table class="deliveries-table">
       <thead>
         <tr>
           <th>Delivery ID</th>
+          <th>Tracking No.</th>
+          <th>Receiver</th>
           <th>Package ID</th>
           <th>Delivery Date</th>
           <th>Amount (THB)</th>
           <th>Due Date</th>
+          <th>Order Status</th>
           <th>Status</th>
+          <th>Payment Method</th>
           <th>Created</th>
           <th>Action</th>
         </tr>
       </thead>
       <tbody>
         <% list.forEach((b) => { %>
-          <% const isPaid = String(b.status || "").toLowerCase() === "paid"; %>
+          <% const paymentStatusKey = String(b.payment_status || "").toLowerCase().trim() || (String(b.status || "").toLowerCase() === "paid" ? "paid" : "unpaid"); %>
+          <% const isPaid = paymentStatusKey === "paid"; %>
+          <% const isUnpaid = paymentStatusKey === "unpaid"; %>
+          <% const isCancelledPayment = paymentStatusKey === "cancelled" || paymentStatusKey === "refunded"; %>
+          <% const methodKey = normalizePaymentMethod(b.payment_method) || "online_bank"; %>
+          <% const packageStatusKey = String(b.package_status || "active").toLowerCase().trim(); %>
+          <% const orderStatusKey = normalizeOrderStatus(b.order_status) || "processing"; %>
+          <% const orderStatusClass = orderStatusKey === "delivered" ? "badge-paid" : orderStatusKey === "in_transit" ? "badge-pending" : orderStatusKey === "cancelled" ? "badge-overdue" : "badge-unpaid"; %>
+          <% const canCancelAfterPayment = !isAdmin && isPaid && methodKey !== "cod" && orderStatusKey === "processing" && packageStatusKey !== "cancelled"; %>
           <tr>
             <td><%= b.delivery_id || "-" %></td>
+            <td><%= b.tracking_number || "-" %></td>
+            <td><%= b.receiver_name || "-" %></td>
             <td><%= b.package_id || "-" %></td>
-            <td><%= b.delivery_date || "-" %></td>
+            <td><%= formatDateTH(b.delivery_date) %></td>
             <td><%= formatTHB(b.amount) %></td>
-            <td><%= b.due_date || "-" %></td>
-            <% const statusLabel = b.status || "-"; %>
-            <% const statusLower = statusLabel.toString().toLowerCase(); %>
-            <% const statusClass = statusLower === "paid" ? "badge-paid" : statusLower === "overdue" ? "badge-overdue" : statusLower === "unpaid" ? "badge-unpaid" : "badge-pending"; %>
+            <td><%= formatDateTH(b.due_date) %></td>
+            <td><span class="badge <%= orderStatusClass %>"><%= formatOrderStatus(orderStatusKey) %></span></td>
+            <% const statusLabel = b.payment_status_label || formatPaymentStatus(paymentStatusKey); %>
+            <% const statusLower = paymentStatusKey; %>
+            <% const statusClass = statusLower === "paid" ? "badge-paid" : statusLower === "overdue" ? "badge-overdue" : statusLower === "unpaid" ? "badge-unpaid" : statusLower === "cancelled" ? "badge-overdue" : "badge-pending"; %>
             <td><span class="badge <%= statusClass %>"><%= statusLabel %></span></td>
-            <td><%= b.created_at || "-" %></td>
+            <td><span class="badge badge-method badge-method-<%= methodKey %>"><%= formatPaymentMethod(methodKey) %></span></td>
+            <td><%= formatDateTimeTH(b.created_at) %></td>
             <td>
-              <div class="actions">
+              <div class="actions table-row-actions">
                 <a class="btn secondary" href="<%= rolePath('/invoice/' + encodeURIComponent(String(b.delivery_id || ''))) %>">Invoice</a>
-                <% if (isPaid) { %>
+                <% if (isAdmin && packageStatusKey !== "cancelled") { %>
+                  <form class="table-row-form" method="post" action="<%= rolePath('/deliveries/' + b.delivery_id + '/order-status') %>">
+                    <input type="hidden" name="return_to" value="<%= rolePath(safeReturnTo) %>">
+                    <label class="field-inline" for="order-status-<%= b.delivery_id %>">
+                      <span>Order Status</span>
+                      <select id="order-status-<%= b.delivery_id %>" name="order_status">
+                        <% (orderStatusOptions || []).forEach((option) => { %>
+                          <option value="<%= option.value %>" <%= option.value === orderStatusKey ? "selected" : "" %>><%= option.label %></option>
+                        <% }) %>
+                      </select>
+                    </label>
+                    <button class="btn secondary" type="submit">Update</button>
+                  </form>
+                <% } else if (packageStatusKey === "cancelled" || isCancelledPayment) { %>
+                  <span class="muted">Cancelled</span>
+                <% } else if (canCancelAfterPayment) { %>
+                  <form class="table-row-form" method="post" action="<%= rolePath('/deliveries/' + b.delivery_id + '/cancel') %>" onsubmit="return confirm('Cancel this delivery?');">
+                    <input type="hidden" name="return_to" value="<%= rolePath(safeReturnTo) %>">
+                    <button class="btn secondary" type="submit">Cancel</button>
+                  </form>
+                <% } else if (isPaid) { %>
                   <span class="muted">Paid</span>
+                <% } else if (isUnpaid) { %>
+                  <a class="btn" href="<%= rolePath('/payments/' + b.delivery_id) %>">Pay Now</a>
                 <% } else { %>
-                  <a class="btn" href="<%= rolePath('/pay-delivery/' + b.delivery_id) %>">Pay Delivery</a>
+                  <span class="muted"><%= formatPaymentStatus(paymentStatusKey) %></span>
                 <% } %>
               </div>
             </td>
@@ -59,6 +137,7 @@
         <% }) %>
       </tbody>
     </table>
+    </div>
   <% } %>
 </section>
 

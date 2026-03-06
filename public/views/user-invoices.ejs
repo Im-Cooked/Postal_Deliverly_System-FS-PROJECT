@@ -10,7 +10,7 @@
   <h2>Shipping Invoice Collection Sheet</h2>
   <p>User: <strong><%= profile.name || "-" %></strong> (ID: <strong><%= uid %></strong>)</p>
   <p>Email: <strong><%= profile.email || "-" %></strong></p>
-  <p>Generated: <strong><%= generatedAt || "-" %></strong></p>
+  <p>Generated: <strong><%= formatDateTimeTH(generatedAt) %></strong></p>
   <p>Total Due: <strong><%= formatTHB(totalDue || 0) %></strong></p>
   <div class="actions">
     <% if (uid && uid !== "-") { %>
@@ -43,8 +43,8 @@
         <% invoiceList.forEach((delivery) => { %>
           <tr>
             <td><%= delivery.delivery_id || "-" %></td>
-            <td><%= delivery.delivery_date || "-" %></td>
-            <td><%= delivery.due_date || "-" %></td>
+            <td><%= formatDateTH(delivery.delivery_date) %></td>
+            <td><%= formatDateTH(delivery.due_date) %></td>
             <% const statusLabel = delivery.status || "-"; %>
             <% const statusLower = statusLabel.toString().toLowerCase(); %>
             <% const statusClass = statusLower === "paid" ? "badge-paid" : statusLower === "overdue" ? "badge-overdue" : statusLower === "unpaid" ? "badge-unpaid" : "badge-pending"; %>

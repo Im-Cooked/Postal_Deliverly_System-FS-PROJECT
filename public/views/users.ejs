@@ -75,7 +75,7 @@
             <td><%= u.email || "-" %></td>
             <td><%= u.phone || "-" %></td>
             <td><%= u.role || "user" %></td>
-            <td><%= u.created_at || "-" %></td>
+            <td><%= formatDateTimeTH(u.created_at) %></td>
             <td>
               <div class="actions">
                 <a class="btn secondary" href="<%= rolePath('/user/' + uid) %>">View</a>
